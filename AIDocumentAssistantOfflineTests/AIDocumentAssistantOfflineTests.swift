@@ -155,10 +155,35 @@ struct AssistantTests {
     }
 
     @Test func hallucinatedModelAnswerBecomesDoesNotSay() async throws {
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "yard.pdf", pages: [page(1, "The floor is gray. Oak trees grow outside.")])
+        let model = StubModel(reply: DraftAnswer(answer: "The floor is oak.", citations: [.init(source: 1, quote: "The floor is made of oak planks.")]))
+        let assistant = DocumentAssistant(store: store, modelEngine: model, modelStatus: { .available })
+        #expect(try await assistant.ask("Is the floor oak?", documentFilename: "yard.pdf").answer == .doesNotSay)
+    }
+
+    @Test func unverifiableModelWordingFallsBackToTheRealSentence() async throws {
         let store = try await seededStore(temporaryDirectory())
         let model = StubModel(reply: DraftAnswer(answer: "The floor is oak.", citations: [.init(source: 1, quote: "The floor is made of oak planks.")]))
         let assistant = DocumentAssistant(store: store, modelEngine: model, modelStatus: { .available })
-        #expect(try await assistant.ask("What is the floor?", documentFilename: "scan.pdf").answer == .doesNotSay)
+        let response = try await assistant.ask("What is the floor?", documentFilename: "scan.pdf")
+        #expect(response.engine == .extractive)
+        #expect(response.answer.answer == "The floor is gray.")
+        #expect(response.answer.citations.first?.quote == "The floor is gray.")
+    }
+
+    @Test func longPDFSummaryCoversEverySection() async throws {
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        let pages = (1...30).map { page($0, "Chapter \($0) is about topic number \($0). It has more detail.") }
+        try await store.replaceDocument(filename: "long.pdf", pages: pages)
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Summarize this PDF", documentFilename: "long.pdf")
+        #expect(response.engine == .extractive)
+        let text = response.answer.answer
+        #expect(text.contains("Pages 1–10:") && text.contains("Pages 11–20:") && text.contains("Pages 21–30:"))
+        let cited = Set(response.answer.citations.map(\.pageNumber))
+        #expect(cited.contains { $0 <= 10 } && cited.contains { (11...20).contains($0) } && cited.contains { $0 >= 21 })
+        #expect(DocumentAssistant.evenlySpaced(Array(try await store.pagesForDocument(filename: "long.pdf")), count: 4).map(\.pageNumber) == [1, 11, 20, 30])
     }
 
     @Test func extractiveFallbackAnswersWhenModelUnavailableOrFails() async throws {

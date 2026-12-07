@@ -93,7 +93,22 @@ nonisolated final class DocumentAssistant: Sendable {
             return try await finish(question, .doesNotSay, engine: .none, documentFilename: documentFilename)
         }
 
+        if isSummary && evidenceTerms.isEmpty && matches.count > Self.summaryPagesPerSection {
+            let (answer, engine) = try await sectionedSummary(question, pages: matches)
+            let checked = try await revalidatedAgainstStore(answer)
+            return try await finish(question, checked, engine: checked == .doesNotSay ? .none : engine, documentFilename: documentFilename)
+        }
+
         let passages = Self.passages(for: matches, question: question, isSummary: isSummary)
+        let (grounded, engine) = try await groundedAnswer(question, passages: passages, isSummary: isSummary)
+        let answer = try await revalidatedAgainstStore(grounded)
+        return try await finish(question, answer, engine: answer == .doesNotSay ? .none : engine, documentFilename: documentFilename)
+    }
+
+    /// Drafts with the on-device model when it is ready, validates every quote,
+    /// and falls back to the extractive engine when the model fails, refuses,
+    /// or words its quotes so differently that none can be verified.
+    private func groundedAnswer(_ question: String, passages: [EvidencePassage], isSummary: Bool) async throws -> (GroundedAnswer, AnswerEngineKind) {
         var engine: any AnswerGenerating = modelStatus().isAvailable ? modelEngine : fallbackEngine
         var draft: DraftAnswer
         do {
@@ -101,21 +116,62 @@ nonisolated final class DocumentAssistant: Sendable {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            // The on-device model can refuse (guardrails) or fail; the
-            // extractive engine still gives a grounded, offline answer.
             guard engine.kind != fallbackEngine.kind else { throw error }
             engine = fallbackEngine
             draft = try await engine.draft(question: question, passages: passages, isSummary: isSummary)
         }
 
         var answer = AnswerValidator.validate(draft, passages: passages, question: question, isSummary: isSummary)
-        if isSummary && answer == .doesNotSay && engine.kind != fallbackEngine.kind {
+        if answer == .doesNotSay && engine.kind != fallbackEngine.kind {
             engine = fallbackEngine
-            let fallback = try await engine.draft(question: question, passages: passages, isSummary: true)
-            answer = AnswerValidator.validate(fallback, passages: passages, question: question, isSummary: true)
+            let fallback = try await engine.draft(question: question, passages: passages, isSummary: isSummary)
+            answer = AnswerValidator.validate(fallback, passages: passages, question: question, isSummary: isSummary)
         }
-        answer = try await revalidatedAgainstStore(answer)
-        return try await finish(question, answer, engine: answer == .doesNotSay ? .none : engine.kind, documentFilename: documentFilename)
+        return (answer, engine.kind)
+    }
+
+    /// Pages per section of a long-PDF summary; also the most pages one
+    /// summary request can send to the model.
+    static let summaryPagesPerSection = 12
+    /// Sections in a long-PDF summary (each is one model call).
+    static let maxSummarySections = 8
+
+    /// Summarizes a long PDF section by section so every part of it is
+    /// covered, instead of only its first pages. Each section is validated on
+    /// its own; the answer lists them in page order.
+    private func sectionedSummary(_ question: String, pages: [PageMatch]) async throws -> (GroundedAnswer, AnswerEngineKind) {
+        var parts: [String] = []
+        var citations: [Citation] = []
+        var usedModel = false
+        for section in Self.summarySections(pages) {
+            try Task.checkCancellation()
+            let passages = Self.passages(for: Self.evenlySpaced(section, count: Self.summaryPagesPerSection), question: question, isSummary: true)
+            let (answer, engine) = try await groundedAnswer(question, passages: passages, isSummary: true)
+            guard answer != .doesNotSay, let first = section.first, let last = section.last else { continue }
+            usedModel = usedModel || engine == .appleFoundationModel
+            let range = first.pageNumber == last.pageNumber ? "Page \(first.pageNumber)" : "Pages \(first.pageNumber)–\(last.pageNumber)"
+            // Keep each section short: the extractive engine quotes every page.
+            let lines = answer.answer.split(separator: "\n").prefix(3).joined(separator: " ")
+            parts.append("\(range): \(lines)")
+            citations.append(contentsOf: answer.citations.prefix(3))
+        }
+        guard !citations.isEmpty else { return (.doesNotSay, .none) }
+        return (GroundedAnswer(answer: parts.joined(separator: "\n"), citations: citations), usedModel ? .appleFoundationModel : .extractive)
+    }
+
+    /// Splits pages into at most `maxSummarySections` runs of consecutive pages.
+    static func summarySections(_ pages: [PageMatch]) -> [[PageMatch]] {
+        guard !pages.isEmpty else { return [] }
+        let sectionCount = min(maxSummarySections, Int((Double(pages.count) / Double(summaryPagesPerSection)).rounded(.up)))
+        let size = Int((Double(pages.count) / Double(sectionCount)).rounded(.up))
+        return stride(from: 0, to: pages.count, by: size).map { Array(pages[$0..<min($0 + size, pages.count)]) }
+    }
+
+    /// Up to `count` pages spread evenly through `pages`, first and last included.
+    static func evenlySpaced(_ pages: [PageMatch], count: Int) -> [PageMatch] {
+        guard pages.count > count, count > 1 else { return Array(pages.prefix(max(count, 1))) }
+        let step = Double(pages.count - 1) / Double(count - 1)
+        return (0..<count).map { pages[Int((Double($0) * step).rounded())] }
     }
 
     /// Final check that each quote is still present in the page stored in SQLite.
