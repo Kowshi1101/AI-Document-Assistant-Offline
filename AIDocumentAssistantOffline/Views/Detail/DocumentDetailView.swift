@@ -40,6 +40,23 @@ struct DocumentDetailView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(!viewModel.canSubmit)
 
+                // The answer comes first; the matching pages follow it.
+                if viewModel.isAsking {
+                    ProgressView(appState.modelStatus.isAvailable
+                                 ? "Thinking on this iPhone…"
+                                 : "Finding the answer in this PDF…")
+                }
+
+                if let response = viewModel.response {
+                    AnswerCard(answer: response.answer, engine: response.engine, export: response.export)
+                }
+
+                if let errorMessage = viewModel.errorMessage {
+                    Text(errorMessage)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                }
+
                 if viewModel.isSearching {
                     ProgressView("Searching this PDF on your iPhone…")
                 }
@@ -56,22 +73,6 @@ struct DocumentDetailView: View {
                     Text("No pages in this PDF match that search.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                }
-
-                if viewModel.isAsking {
-                    ProgressView(appState.modelStatus.isAvailable
-                                 ? "Thinking on this iPhone…"
-                                 : "Finding the answer in this PDF…")
-                }
-
-                if let response = viewModel.response {
-                    AnswerCard(answer: response.answer, engine: response.engine, export: response.export)
-                }
-
-                if let errorMessage = viewModel.errorMessage {
-                    Text(errorMessage)
-                        .foregroundStyle(.red)
-                        .textSelection(.enabled)
                 }
             }
             .padding()
