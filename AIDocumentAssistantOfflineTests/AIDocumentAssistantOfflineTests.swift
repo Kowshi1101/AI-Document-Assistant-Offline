@@ -215,6 +215,86 @@ struct AssistantTests {
     }
 }
 
+/// A made-up results PDF with the same layout as published exam results:
+/// header, then "S.No. Application Roll Score Rank" rows, then a footer.
+private func resultsStore(_ directory: URL) async throws -> LocalDocumentStore {
+    let header = "EXAM BOARD PUBLISHED RESULT S.No. Application Sequence Number Roll Number Total Score ** (Out of 720) EXAM 2026 Rank"
+    let footer = "Result is displayed in ascending order of Roll Numbers. **Refer webnotice for Cut-Off Scores."
+    let page1 = [
+        "1 AP26000001 90000000001 331 88900", "2 AP26000002 90000000002 422 41250",
+        "3 AP26000003 90000000003 ABSENT ABSENT", "4 AP26000004 90000000004 250 141350",
+    ]
+    let page2 = [
+        "5 AP26000005 90000000005 422 41250", "6 AP26000006 90000000006 120 422",
+        "7 AP26000007 90000000007 300 100001", "8 AP26000008 90000000008 ABSENT ABSENT",
+    ]
+    let store = try LocalDocumentStore(directory: directory)
+    try await store.replaceDocument(filename: "results.pdf", pages: [
+        page(1, ([header] + page1 + [footer, "Page 1 of 2"]).joined(separator: "\n")),
+        page(2, ([header] + page2 + [footer, "Page 2 of 2"]).joined(separator: " ")),
+    ])
+    try await store.replaceDocument(filename: "text.pdf", pages: [page(1, "The shop opens at nine a.m.")])
+    return store
+}
+
+struct ResultTableTests {
+    @Test func parsesHeaderColumnsAndRows() throws {
+        let table = try #require(ResultTable.parse("S.No. Application Number Roll Number Total Score Rank 1 AP1 900001 331 88900 2 AP2 900002 422 41250 3 AP3 900003 ABSENT ABSENT Page 1 of 9"))
+        #expect(table.columns == [.serial, .application, .roll, .score, .rank])
+        #expect(table.rows.count == 3)
+        #expect(table.rows[2] == ["3", "AP3", "900003", "ABSENT", "ABSENT"])
+        #expect(ResultTable.parse("The shop opens at nine a.m. and closes at 6.") == nil)
+    }
+
+    @Test func readsTheQuestion() {
+        let lookup = TableQuestion("what is the sroce of 90000000002?")
+        #expect(lookup.identifiers == ["90000000002"])
+        #expect(lookup.columns == [.score])
+        #expect(!lookup.isCount)
+        let count = TableQuestion("How many student got the 422 score?")
+        #expect(count.isCount && count.countValue == "422" && count.columns == [.score])
+    }
+
+    @Test func rollNumberLookupQuotesTheRow() async throws {
+        let assistant = DocumentAssistant(store: try await resultsStore(temporaryDirectory()), modelStatus: { .available })
+
+        let score = try await assistant.ask("What is the score of 90000000002?", documentFilename: "results.pdf")
+        #expect(score.engine == .table)
+        #expect(score.answer.answer == "For roll number 90000000002, the total score is 422.")
+        #expect(score.answer.citations == [Citation(filename: "results.pdf", pageNumber: 1, quote: "2 AP26000002 90000000002 422 41250")])
+
+        let whole = try await assistant.ask("90000000007", documentFilename: "results.pdf")
+        #expect(whole.answer.answer == "For roll number 90000000007: application number AP26000007, total score 300, rank 100001.")
+        #expect(whole.answer.citations.first?.pageNumber == 2)
+
+        let rank = try await assistant.ask("rank of AP26000003", documentFilename: "results.pdf")
+        #expect(rank.answer.answer == "For application number AP26000003, the rank is ABSENT.")
+
+        let missing = try await assistant.ask("What is the score of 90000000099?", documentFilename: "results.pdf")
+        #expect(missing.answer == .doesNotSay)
+        let otherPDF = try await assistant.ask("What is the score of 90000000002?", documentFilename: "text.pdf")
+        #expect(otherPDF.answer == .doesNotSay)
+    }
+
+    @Test func countsMatchingRowsAcrossEveryPage() async throws {
+        let assistant = DocumentAssistant(store: try await resultsStore(temporaryDirectory()), modelStatus: { .available })
+
+        let score = try await assistant.ask("How many student got the 422 score?", documentFilename: "results.pdf")
+        #expect(score.engine == .table)
+        #expect(score.answer.answer == "2 entries in this PDF have a total score of 422. Example rows are quoted below.")
+        #expect(score.answer.citations.map(\.pageNumber) == [1, 2])
+
+        let anyColumn = try await assistant.ask("How many 422?", documentFilename: "results.pdf")
+        #expect(anyColumn.answer.answer == "422 appears as total score in 2 entries and as rank in 1 entry. Example rows are quoted below.")
+
+        let absent = try await assistant.ask("How many were absent in score?", documentFilename: "results.pdf")
+        #expect(absent.answer.answer.hasPrefix("2 entries in this PDF have a total score of ABSENT."))
+
+        let none = try await assistant.ask("How many got 999 score?", documentFilename: "results.pdf")
+        #expect(none.answer == .doesNotSay)
+    }
+}
+
 /// Generates real PDFs on the device and runs them through PDFKit and Vision.
 struct PDFIndexingTests {
     private enum Kind { case text, scanned }

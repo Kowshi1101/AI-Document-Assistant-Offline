@@ -209,6 +209,33 @@ actor LocalDocumentStore {
         }
     }
 
+    /// Pages of one PDF that contain `token` as a whole word, in page order.
+    /// Used by table lookups, which need every matching page rather than the
+    /// best few: "how many scored 422" must see all 389 pages with "422".
+    func pages(containingWord token: String, filename: String, limit: Int = 20_000) throws -> [PageMatch] {
+        let word = token.lowercased()
+        guard !word.isEmpty, word.allSatisfy({ $0.isLetter || $0.isNumber }) else { return [] }
+        let candidates: [PageMatch]
+        if isFullTextSearchAvailable {
+            candidates = try rows("""
+                SELECT page_id, filename, page_number, text FROM page_search
+                WHERE page_search MATCH ? AND filename = ?
+                ORDER BY page_number LIMIT ?
+                """, [.text("text : \"\(word)\""), .text(filename), .int(Int64(limit))]) { statement in
+                PageMatch(
+                    pageID: sqlite3_column_int64(statement, 0),
+                    filename: Self.string(statement, 1),
+                    pageNumber: Int(sqlite3_column_int64(statement, 2)),
+                    excerpt: "",
+                    text: Self.string(statement, 3)
+                )
+            }
+        } else {
+            candidates = try pagesForDocument(filename: filename)
+        }
+        return candidates.filter { TextRules.tokens($0.text).contains(word) }
+    }
+
     private func fallbackSearch(_ query: String, filename: String?, limit: Int, requireAll: Bool) throws -> [PageMatch] {
         let terms = TextRules.searchTerms(query)
         var sql = """

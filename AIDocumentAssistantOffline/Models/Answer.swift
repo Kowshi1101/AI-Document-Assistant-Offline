@@ -36,6 +36,7 @@ nonisolated struct GroundedAnswer: Codable, Hashable, Sendable {
 nonisolated enum AnswerEngineKind: String, Sendable {
     case appleFoundationModel = "Apple on-device model"
     case extractive = "Offline extractive engine"
+    case table = "Exact table lookup"
     case none = "No matching evidence"
 }
 

@@ -16,7 +16,10 @@ flowchart TD
     end
 
     subgraph ASK["2 · Ask a question about one PDF"]
-        G[Open a PDF card<br/>type a question] --> H{Summary request?}
+        G[Open a PDF card<br/>type a question] --> TB{Results-table question?<br/>roll number, how many}
+        TB -- yes --> TR[Read the matching rows exactly<br/>count across every page]
+        TR --> V
+        TB -- no --> H{Summary request?}
         H -- yes --> T{Any topic words left?<br/>e.g. 'summary of round 1'}
         T -- "no: 'summarize this PDF'" --> I[Take every page<br/>of this PDF]
         T -- "yes: round, 1" --> J
@@ -60,6 +63,9 @@ AIDocumentAssistantOffline/
 │   ├── DocumentAssistant.swift        the one entry point the view models call
 │   ├── Indexing/PDFIndexer.swift      PDFKit + Vision OCR
 │   ├── Storage/LocalDocumentStore.swift  SQLite + FTS5 (Application Support)
+│   ├── Tables/                       exact answers from results tables
+│   │   ├── ResultTable.swift            finds header columns and rows on a page
+│   │   └── TableAnswerer.swift          roll-number lookup, "how many" counts
 │   └── AI/
 │       ├── AnswerGenerating.swift        protocol every answer engine follows
 │       ├── FoundationModelAnswerEngine.swift  Apple on-device model
