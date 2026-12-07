@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Offline PDF Assistant</title>
+<title>Doc AI Offline: how it works</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
@@ -96,7 +96,7 @@ footer{color:var(--mute);font-size:14px}
     <div class="top">
       <div>
         <h1>Your PDFs never leave the iPhone</h1>
-        <p class="lede">AI Document Assistant reads, stores, searches and answers questions about your PDFs entirely on the device. Press Play to follow a PDF, then a question, through each step.</p>
+        <p class="lede">Doc AI Offline (the <code>AIDocumentAssistantOffline</code> project) reads, stores, searches and answers questions about your PDFs entirely on the device, using Apple's on-device foundation model. Press Play to follow a PDF, then a question, through each step.</p>
       </div>
       <div class="offline" role="note">
         <svg width="40" height="32" viewBox="0 0 40 32" aria-hidden="true"><path d="M10 26a8 8 0 0 1 1-16 10 10 0 0 1 19 3 6.5 6.5 0 0 1 0 13z" fill="none" stroke="#a9b3d9" stroke-width="2.2"/><line x1="6" y1="30" x2="34" y2="2" stroke="#e8452c" stroke-width="3" stroke-linecap="round"/></svg>
@@ -144,13 +144,13 @@ footer{color:var(--mute);font-size:14px}
     <div class="layers" id="layers" style="margin-top:20px"></div>
     <div class="rules">
       <div><b>Only this PDF</b><p>Search and answers are filtered by the selected PDF's file name.</p></div>
-      <div><b>All key words on the page</b><p>A page about wall colour can never answer a question about the floor.</p></div>
+      <div><b>All key words on the page</b><p>A page about wall colour can never answer a question about the floor, and a "summary of round 1" needs pages that mention round 1.</p></div>
       <div><b>Every quote is real</b><p>Each quote must exist in the stored page text, or the answer is "The document does not say."</p></div>
     </div>
   </div>
 </section>
 
-<footer class="band" style="padding-top:0"><div class="wrap">Built with PDFKit, Apple Vision, SQLite FTS5 and Apple Foundation Models. Data lives in <code>Application Support/AIDocumentAssistantOffline/documents.sqlite3</code>.</div></footer>
+<footer class="band" style="padding-top:0"><div class="wrap">Built with PDFKit, Apple Vision, SQLite FTS5 and Apple Foundation Models. Data lives in <code>Application Support/AIDocumentAssistantOffline/documents.sqlite3</code>. The original <code>AIDocumentAssistant</code> project (Mac backend + Ollama) is a separate app and is not changed by this one.</div></footer>
 
 <script>
 {
@@ -164,7 +164,7 @@ const J={
   ]},
   ask:{color:C.yellow,stations:[
     {t:'Question',s:'one PDF only',what:'Open a PDF card and type a question. Everything from here on looks only at this one PDF.',code:'Views/Detail/DocumentDetailView.swift → DocumentDetailViewModel.ask',ex:'In shop-guide.pdf: "What time does the shop open?"'},
-    {t:'Find pages',s:'all key words',fail:'none → does not say',what:'Small words like "what", "the" and "is" are dropped. A page is only used if it contains every remaining key word. A summary request takes all pages instead.',code:'Utilities/TextRules.swift, LocalDocumentStore.search(requireAll:)',ex:'Key words: shop, open → page 1 matches. No page matches → "The document does not say."'},
+    {t:'Find pages',s:'all key words',fail:'none → does not say',what:'Small words like "what", "the" and "is" are dropped. A page is only used if it contains every remaining key word. "Summarize this PDF" takes every page, but "summary of round 1" keeps its topic: only pages with round and the number 1 are used.',code:'Utilities/TextRules.swift (evidenceTerms), LocalDocumentStore.search(requireAll:)',ex:'Key words: shop, open → page 1 matches. "Summary of round 1" in a PDF without rounds → "The document does not say."'},
     {t:'Write answer',split:['Apple model','Extractive'],what:"If Apple Intelligence is ready, Apple's on-device model writes a short answer with quotes. Otherwise, or if the model fails, the extractive engine answers with the matching sentence itself.",code:'Services/AI/FoundationModelAnswerEngine.swift, ExtractiveAnswerEngine.swift',ex:'Apple model: "The shop opens at nine a.m." quoting page 1.'},
     {t:'Check quotes',s:'vs stored page',fail:'fake → does not say',what:'Every quote is compared with the page text saved in the database. Made-up quotes are thrown away. If none are left, the answer becomes "The document does not say."',code:'Services/AI/AnswerValidator.swift, DocumentAssistant.swift',ex:'Model quotes "floor is made of oak" but the page never says it → rejected.'},
     {t:'Show + save',s:'history',what:'The answer is shown with each quote, file name and PDF page number, then saved to history with the time.',code:'Views/Detail/AnswerCard.swift, LocalDocumentStore.saveChat',ex:'"The shop opens at nine a.m." — shop-guide.pdf, PDF page 1'}
@@ -247,9 +247,12 @@ const ro=new ResizeObserver(draw);ro.observe(fig);
 const IGN=new Set('a an and are about as at be by can could color colors colour colours describe did do does explain for from give has have how i in is it its me of on or please s say says tell that the there this time to was were what whats when where which who why will with would you'.split(' '));
 const PDFS={
   'shop-guide.pdf':['The shop opens at nine a.m. and closes at six p.m. Parking is free after five.','The walls are painted red and blue. The counter is made of oak.','Returns are accepted within 30 days with a receipt. Gift cards cannot be refunded.'],
-  'warehouse.pdf':['The floor is gray concrete. Forklifts must stay in the yellow lanes.','Safety shoes are required in every aisle. The loading dock opens at seven a.m.']
+  'warehouse.pdf':['The floor is gray concrete. Forklifts must stay in the yellow lanes.','Safety shoes are required in every aisle. The loading dock opens at seven a.m.'],
+  'quiz-night.pdf':['Quiz night has two rounds. Teams of four register by 10 June.','Round 1 is general knowledge. In round 1 each team answers ten questions.','Round 2 is a picture round. The final score decides the winner.']
 };
-const PRE=['What time does the shop open?','What color is the floor?','Can gift cards be refunded?','What are the walls painted?','Summarize this PDF'];
+const SUMW=new Set('summarize summarise summarized summarised summary summaries overview key main points point brief briefly tl dr tldr short quick document pdf file whole entire all page pages content contents provide write show'.split(' '));
+const has=(pw,k)=>/^\d+$/.test(k)?pw.includes(k):pw.some(w=>w.startsWith(k));
+const PRE=['What time does the shop open?','What color is the floor?','Can gift cards be refunded?','Summarize this PDF','Tell me the summary of round 1','Summary of round 3'];
 const tok=t=>t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const norm=t=>t.replace(/\s+/g,' ').toLowerCase();
 const sentences=t=>t.split(/(?<=[.!?])\s+(?=[A-Z])/).map(s=>s.trim()).filter(Boolean);
@@ -260,17 +263,18 @@ document.getElementById('presets').addEventListener('click',e=>{const b=e.target
 function run(){
   const name=pdfSel.value,pages=PDFS[name],q=qIn.value.trim();
   if(!q){out.innerHTML='<p class="note">Type a question to see the checks.</p>';return}
-  const words=[...new Set(tok(q))],keys=words.filter(w=>!IGN.has(w));
   const summary=/summar|overview|key points|main points|brief|tl;?dr/i.test(q);
-  let h=`<h3>1. Key words</h3><div class="row">${words.map(w=>`<span class="chip ${IGN.has(w)?'drop':'key'}">${esc(w)}</span>`).join('')}</div>`;
-  const res=pages.map((t,i)=>{const pw=tok(t),miss=keys.filter(k=>!pw.some(w=>w.startsWith(k)));return{n:i+1,t,ok:summary||(keys.length>0&&miss.length===0),miss}});
-  h+=`<h3>2. Pages allowed as evidence${summary?' (summary: every page)':''}</h3><div class="pages">${res.map(r=>`<div class="pg ${r.ok?'hit-yes':'hit-no'}"><span class="n">Page ${r.n}</span><div>${esc(r.t)}${!r.ok?`<small>${keys.length?'missing: '+esc(r.miss.join(', ')):'no key words in the question'}</small>`:''}</div></div>`).join('')}</div>`;
+  const words=[...new Set(tok(q))],drop=w=>IGN.has(w)||(summary&&SUMW.has(w)),keys=words.filter(w=>!drop(w));
+  const whole=summary&&keys.length===0;
+  let h=`<h3>1. Key words${summary?(whole?' (summary of the whole PDF)':' (summary of a topic)'):''}</h3><div class="row">${words.map(w=>`<span class="chip ${drop(w)?'drop':'key'}">${esc(w)}</span>`).join('')}</div>`;
+  const res=pages.map((t,i)=>{const pw=tok(t),miss=keys.filter(k=>!has(pw,k));return{n:i+1,t,ok:whole||(keys.length>0&&miss.length===0),miss}});
+  h+=`<h3>2. Pages allowed as evidence${whole?' (summary: every page)':''}</h3><div class="pages">${res.map(r=>`<div class="pg ${r.ok?'hit-yes':'hit-no'}"><span class="n">Page ${r.n}</span><div>${esc(r.t)}${!r.ok?`<small>${keys.length?'missing: '+esc(r.miss.join(', ')):'no key words in the question'}</small>`:''}</div></div>`).join('')}</div>`;
   let ans=null;
-  if(summary){ans={a:res.map(r=>`Page ${r.n}: ${sentences(r.t)[0]}`).join(' '),c:res.map(r=>({n:r.n,q:sentences(r.t)[0]}))}}
+  if(summary){const ok=res.filter(r=>r.ok).map(r=>{const ss=sentences(r.t),on=ss.filter(x=>keys.every(k=>has(tok(x),k)));return{n:r.n,q:(on.length?on:ss).slice(0,2).join(' ')}});if(ok.length)ans={a:ok.map(x=>`Page ${x.n}: ${x.q}`).join(' '),c:ok}}
   else{const hits=[];res.filter(r=>r.ok).forEach(r=>sentences(r.t).forEach(s=>{if(keys.every(k=>norm(s).includes(k)))hits.push({n:r.n,q:s})}));if(hits.length)ans={a:hits.slice(0,2).map(x=>x.q).join(' '),c:hits.slice(0,2)}}
   h+=`<h3>3. Checked answer</h3>`;
   h+=ans?`<div class="answer"><div>${esc(ans.a)}</div>${ans.c.map(c=>`<div class="cite">“${esc(c.q)}” — ${esc(name)}, PDF page ${c.n} ✓ found in stored text</div>`).join('')}</div>`
-        :`<div class="answer no"><div><b>The document does not say.</b></div><div class="cite">No page of ${esc(name)} contains every key word, so nothing can be quoted.</div></div>`;
+        :`<div class="answer no"><div><b>The document does not say.</b></div><div class="cite">No page of ${esc(name)} contains every key word${summary?' of the topic':''}, so nothing can be quoted.</div></div>`;
   h+=`<p class="note">This demo answers like the offline extractive engine. On an Apple Intelligence iPhone, Apple's model writes the wording, and the same three checks still decide what is allowed.</p>`;
   out.innerHTML=h;
 }

@@ -1,6 +1,6 @@
 # How AI Document Assistant Offline works
 
-Everything below runs on the iPhone. There is no server, and nothing is sent over the network.
+Doc AI Offline (this `AIDocumentAssistantOffline` project) runs everything below on the iPhone. There is no server, and nothing is sent over the network. For an interactive version, open [how-it-works.html](how-it-works.html) in a browser.
 
 ## Flow diagram
 
@@ -17,7 +17,9 @@ flowchart TD
 
     subgraph ASK["2 · Ask a question about one PDF"]
         G[Open a PDF card<br/>type a question] --> H{Summary request?}
-        H -- yes --> I[Take every page<br/>of this PDF]
+        H -- yes --> T{Any topic words left?<br/>e.g. 'summary of round 1'}
+        T -- "no: 'summarize this PDF'" --> I[Take every page<br/>of this PDF]
+        T -- "yes: round, 1" --> J
         H -- no --> J[Search this PDF for pages that<br/>contain ALL the key words]
         J -- no pages --> N
         I --> K{Apple Intelligence<br/>ready?}
@@ -73,5 +75,15 @@ AIDocumentAssistantOffline/
 ## The three safety rules for answers
 
 1. **Only this PDF.** Search and answers are filtered by the selected PDF's filename.
-2. **All key words must be on the page.** "What color is the floor?" needs a page containing *floor*. A page about wall color is never used.
+2. **All key words must be on the page.** "What color is the floor?" needs a page containing *floor*. A page about wall color is never used. Summaries follow the same rule for their topic: "Tell me the summary of round 1" needs pages with *round* and the whole number *1*; "Summarize this PDF" has no topic, so it uses every page.
 3. **Every quote must exist in the stored page text.** If no quote survives, the answer is exactly `The document does not say.`
+
+## Two apps, side by side
+
+| | `AIDocumentAssistant` (original) | `AIDocumentAssistantOffline` (this project) |
+| --- | --- | --- |
+| Who answers | Mac FastAPI backend + Ollama | Apple Foundation Models on the iPhone, extractive fallback |
+| Needs | The Mac on the same Wi-Fi | Nothing, works in Airplane Mode |
+| Bundle ID / home-screen name | `kowshimani.AIDocumentAssistant` | `kowshimani.AIDocumentAssistantOffline` / Doc AI Offline |
+
+Both can be installed on the same iPhone; each keeps its own PDFs and history.
