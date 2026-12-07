@@ -101,6 +101,18 @@ struct LocalStoreTests {
 }
 
 struct GroundingTests {
+    @Test func summaryTopicIgnoresSummaryWords() {
+        #expect(TextRules.summaryTopicTerms("Tell me the summary of round 1") == ["round", "1"])
+        #expect(TextRules.summaryTopicTerms("Summarize this PDF") == [])
+        #expect(TextRules.summaryTopicTerms("Give me the key points of the document") == [])
+    }
+
+    @Test func numbersMustMatchWholeNumbers() {
+        #expect(TextRules.pageContainsAllTerms("Round 1 starts now.", terms: ["round", "1"]))
+        #expect(!TextRules.pageContainsAllTerms("Round 2 starts on 10 June 2021.", terms: ["round", "1"]))
+        #expect(TextRules.pageContainsAllTerms("The rounds are short.", terms: ["round"]))
+    }
+
     @Test func wrongSubjectCitationIsRejected() {
         let match = PageMatch(pageID: 1, filename: "sample.pdf", pageNumber: 1, excerpt: "", text: "The shop walls are red and blue.")
         let passages = [EvidencePassage(source: 1, match: match, prompt: match.text)]
@@ -168,6 +180,38 @@ struct AssistantTests {
         let response = try await assistant.ask("Summarize this PDF", documentFilename: "text.pdf")
         #expect(response.answer.citations.map(\.pageNumber) == [1, 2])
         #expect(response.answer.citations.allSatisfy { $0.filename == "text.pdf" })
+    }
+
+    @Test func summaryOfAMissingTopicSaysTheDocumentDoesNotSay() async throws {
+        let store = try await seededStore(temporaryDirectory())
+        // Even a model that writes a summary is ignored: no page mentions round 1.
+        let model = StubModel(reply: DraftAnswer(
+            answer: "The shop opens at nine and the walls are red.",
+            citations: [.init(source: 1, quote: "The shop opens at nine a.m.")]
+        ))
+        for status in [OnDeviceModelStatus.available, .unsupported("test")] {
+            let assistant = DocumentAssistant(store: store, modelEngine: model, modelStatus: { status })
+            let response = try await assistant.ask("Tell me the summary of round 1", documentFilename: "text.pdf")
+            #expect(response.answer == .doesNotSay)
+            #expect(response.engine == .none)
+        }
+    }
+
+    @Test func summaryOfATopicUsesOnlyPagesAboutIt() async throws {
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "games.pdf", pages: [
+            page(1, "The tournament has two rounds. Teams register in May."),
+            page(2, "Round 1 is a quiz. In round 1 each team answers ten questions."),
+            page(3, "Round 2 is a debate. The final is held on 10 June."),
+        ])
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+
+        let round1 = try await assistant.ask("Give me a summary of round 1", documentFilename: "games.pdf")
+        #expect(round1.answer.citations.map(\.pageNumber) == [2])
+        #expect(round1.answer.answer.contains("quiz"))
+
+        let round3 = try await assistant.ask("Summarize round 3", documentFilename: "games.pdf")
+        #expect(round3.answer == .doesNotSay)
     }
 }
 

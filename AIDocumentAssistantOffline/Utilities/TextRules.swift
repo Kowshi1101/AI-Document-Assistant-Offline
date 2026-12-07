@@ -53,10 +53,36 @@ nonisolated enum TextRules {
             .contains { lowered.contains($0) }
     }
 
-    /// True when every meaningful question term appears in the page text.
+    /// Words that only ask for a summary or point at the whole PDF.
+    static let summaryWords: Set<String> = [
+        "summarize", "summarise", "summarized", "summarised", "summary", "summaries",
+        "overview", "key", "main", "points", "point", "brief", "briefly", "tl", "dr",
+        "tldr", "short", "quick", "document", "pdf", "file", "whole", "entire", "all",
+        "page", "pages", "content", "contents", "provide", "write", "show",
+    ]
+
+    /// The topic of a summary request: "summary of round 1" gives ["round", "1"],
+    /// "summarize this PDF" gives []. An empty topic means the whole PDF.
+    static func summaryTopicTerms(_ question: String) -> [String] {
+        subjectTerms(question).filter { !summaryWords.contains($0) }
+    }
+
+    /// Terms a page must contain before it can back an answer: the question's
+    /// subject terms, or a summary's topic terms (none for a whole-PDF summary).
+    static func evidenceTerms(_ question: String, isSummary: Bool) -> [String] {
+        isSummary ? summaryTopicTerms(question) : subjectTerms(question)
+    }
+
+    /// True when every term appears in the page text as a word or word prefix,
+    /// matching the FTS5 prefix search. Numbers must match a whole number, so
+    /// "round 1" is not satisfied by "10" or "2021".
     static func pageContainsAllTerms(_ pageText: String, terms: [String]) -> Bool {
-        let haystack = normalise(pageText)
-        return terms.allSatisfy { haystack.contains($0) }
+        guard !terms.isEmpty else { return true }
+        let words = Set(tokens(pageText))
+        return terms.allSatisfy { term in
+            if term.allSatisfy(\.isNumber) { return words.contains(term) }
+            return words.contains { $0.hasPrefix(term) }
+        }
     }
 
     /// FTS5 MATCH expression with prefix terms, e.g. `"floor"* AND "gray"*`.

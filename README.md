@@ -33,6 +33,7 @@ Either way, the result has this shape:
 Grounding rules (ported from the original FastAPI backend):
 
 - Evidence pages must contain **every meaningful term** of the question, so a wall-color page cannot answer a floor-color question.
+- Summaries follow the same rule for their topic: "Summarize this PDF" uses every page, but "Summary of round 1" uses only pages that mention *round* and the whole number *1*, and answers `The document does not say.` when none do.
 - Every quote must appear in the page text stored in SQLite. It is checked against the matched passage and then again against the database. When a model slightly alters a quote, it is replaced only by the stored sentence it closely matches (≥75% word overlap).
 - If no citation survives, the answer is exactly `The document does not say.` with no citations.
 - Every completed question is saved with its answer, citations, PDF filename and timestamp.

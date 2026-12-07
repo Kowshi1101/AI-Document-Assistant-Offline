@@ -1,8 +1,8 @@
 import Foundation
 
 nonisolated enum AnswerValidator {
-    /// Keeps only citations whose quote appears in the stored page text (and,
-    /// for questions, whose page contains every meaningful question term).
+    /// Keeps only citations whose quote appears in the stored page text and
+    /// whose page contains every question term (for a summary, every topic term).
     /// Returns "The document does not say." when nothing survives.
     static func validate(_ draft: DraftAnswer, passages: [EvidencePassage], question: String, isSummary: Bool) -> GroundedAnswer {
         let answer = draft.answer.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -10,13 +10,13 @@ nonisolated enum AnswerValidator {
             return .doesNotSay
         }
 
-        let terms = TextRules.subjectTerms(question)
+        let terms = TextRules.evidenceTerms(question, isSummary: isSummary)
         var citations: [Citation] = []
         var seen = Set<String>()
         for raw in draft.citations {
             guard let passage = passages.first(where: { $0.source == raw.source }) else { continue }
             let pageText = passage.match.text
-            if !isSummary && !TextRules.pageContainsAllTerms(pageText, terms: terms) { continue }
+            if !TextRules.pageContainsAllTerms(pageText, terms: terms) { continue }
             guard let quote = verifiedQuote(raw.quote, in: pageText) else { continue }
             let citation = Citation(filename: passage.match.filename, pageNumber: passage.match.pageNumber, quote: quote)
             if seen.insert(citation.id).inserted { citations.append(citation) }

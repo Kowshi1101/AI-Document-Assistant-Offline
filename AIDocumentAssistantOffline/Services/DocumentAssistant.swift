@@ -52,13 +52,18 @@ nonisolated final class DocumentAssistant: Sendable {
         guard !question.isEmpty else { throw AssistantError.emptyQuestion }
 
         let isSummary = TextRules.isSummaryRequest(question)
+        let evidenceTerms = TextRules.evidenceTerms(question, isSummary: isSummary)
         let matches: [PageMatch]
-        if isSummary {
+        if isSummary && evidenceTerms.isEmpty {
+            // "Summarize this PDF": every page is in scope.
             matches = try await store.pagesForDocument(filename: documentFilename)
         } else {
             // Every meaningful term must appear on a page before it can be used
-            // as evidence, so a wall-color page cannot answer a floor question.
-            matches = try await store.search(question, filename: documentFilename, limit: 8, requireAll: true)
+            // as evidence, so a wall-color page cannot answer a floor question
+            // and "summary of round 1" needs pages that mention round 1.
+            let searchText = isSummary ? evidenceTerms.joined(separator: " ") : question
+            matches = try await store.search(searchText, filename: documentFilename, limit: 8, requireAll: true)
+                .filter { TextRules.pageContainsAllTerms($0.text, terms: evidenceTerms) }
         }
 
         guard !matches.isEmpty else {
@@ -111,9 +116,10 @@ nonisolated final class DocumentAssistant: Sendable {
         let selected = isSummary ? Array(matches.prefix(12)) : Array(matches.prefix(4))
         let share = max(300, passageBudget / max(selected.count, 1))
         return selected.enumerated().map { offset, match in
+            let focus = isSummary ? TextRules.summaryTopicTerms(question).joined(separator: " ") : question
             let prompt = match.text.count <= share
                 ? match.text
-                : TextRules.excerpt(match.text, query: isSummary ? "" : question, width: share)
+                : TextRules.excerpt(match.text, query: focus, width: share)
             return EvidencePassage(source: offset + 1, match: match, prompt: prompt)
         }
     }

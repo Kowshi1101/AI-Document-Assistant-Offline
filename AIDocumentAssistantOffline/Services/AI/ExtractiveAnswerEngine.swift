@@ -6,7 +6,7 @@ nonisolated struct ExtractiveAnswerEngine: AnswerGenerating {
     let kind = AnswerEngineKind.extractive
 
     func draft(question: String, passages: [EvidencePassage], isSummary: Bool) async throws -> DraftAnswer {
-        isSummary ? summary(passages) : answer(question, passages)
+        isSummary ? summary(passages, topic: TextRules.summaryTopicTerms(question)) : answer(question, passages)
     }
 
     private func answer(_ question: String, _ passages: [EvidencePassage]) -> DraftAnswer {
@@ -29,12 +29,15 @@ nonisolated struct ExtractiveAnswerEngine: AnswerGenerating {
         )
     }
 
-    private func summary(_ passages: [EvidencePassage]) -> DraftAnswer {
+    /// Quotes each page's opening sentences, or for a topic summary ("summary
+    /// of round 1") the sentences that mention the topic.
+    private func summary(_ passages: [EvidencePassage], topic: [String]) -> DraftAnswer {
         var sections: [String] = []
         var citations: [DraftAnswer.DraftCitation] = []
         for passage in passages.prefix(8) {
             let sentences = TextRules.sentences(passage.match.text)
-            var quote = sentences.prefix(2).joined(separator: " ")
+            let onTopic = sentences.filter { TextRules.pageContainsAllTerms($0, terms: topic) }
+            var quote = (onTopic.isEmpty ? sentences : onTopic).prefix(2).joined(separator: " ")
             if quote.count > 360 {
                 quote = String(quote.prefix(360))
                 if let lastSpace = quote.lastIndex(of: " ") { quote = String(quote[..<lastSpace]) }
