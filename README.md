@@ -92,6 +92,8 @@ To add a bundled quantized model for non-Apple-Intelligence devices (for example
 
 Open `AIDocumentAssistantOffline.xcodeproj` in Xcode 26.4+ and run the `AIDocumentAssistantOffline` scheme.
 
+To run on a real iPhone, create `Signing.local.xcconfig` next to `Signing.xcconfig` containing `DEVELOPMENT_TEAM = <your Team ID>` (git ignores it), or pick your team in Xcode › Signing & Capabilities.
+
 Unit tests (`AIDocumentAssistantOfflineTests`, 43 tests in 9 suites) cover persistence across a store restart, PDF-scoped search and history, wrong-subject citation rejection, invented-quote rejection, extractive fallback, sectioned summaries, the JSON shape, results-table lookups, counts, ranges, top-N and averages (on made-up rows), import edge cases (same name, interrupted import, garbled text, hyphenation), Delete PDF, and the history/stale-result screen fixes. They also generate a mixed searchable + color-scanned PDF and check OCR and 1-based page numbers. On a physical Apple Intelligence iPhone, an extra test asks the real on-device model.
 
 ```bash

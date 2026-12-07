@@ -1,0 +1,11 @@
+// Code signing for running on a real iPhone.
+//
+// Put your Apple Developer Team ID in Signing.local.xcconfig, next to this
+// file (it is ignored by git, so your Team ID is never committed):
+//
+//     DEVELOPMENT_TEAM = YOURTEAMID
+//
+// Or pick your team in Xcode › Signing & Capabilities.
+
+DEVELOPMENT_TEAM =
+#include? "Signing.local.xcconfig"

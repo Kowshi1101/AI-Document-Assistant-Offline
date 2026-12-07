@@ -27,6 +27,7 @@
 		F55425E830C44FD700BA13AA /* AIDocumentAssistantOffline.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AIDocumentAssistantOffline.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F55425F530C44FD800BA13AA /* AIDocumentAssistantOfflineTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AIDocumentAssistantOfflineTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F55425FF30C44FD800BA13AA /* AIDocumentAssistantOfflineUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AIDocumentAssistantOfflineUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F5542A0030C44FD800BA13AA /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -79,6 +80,7 @@
 				F55425F830C44FD800BA13AA /* AIDocumentAssistantOfflineTests */,
 				F554260230C44FD800BA13AA /* AIDocumentAssistantOfflineUITests */,
 				F55425E930C44FD700BA13AA /* Products */,
+				F5542A0030C44FD800BA13AA /* Signing.xcconfig */,
 			);
 			sourceTree = "<group>";
 		};
@@ -271,6 +273,7 @@
 /* Begin XCBuildConfiguration section */
 		F554260730C44FD800BA13AA /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = F5542A0030C44FD800BA13AA /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
@@ -334,6 +337,7 @@
 		};
 		F554260830C44FD800BA13AA /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = F5542A0030C44FD800BA13AA /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
