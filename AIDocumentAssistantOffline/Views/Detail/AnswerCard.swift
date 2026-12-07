@@ -4,6 +4,7 @@ import SwiftUI
 struct AnswerCard: View {
     let answer: GroundedAnswer
     let engine: AnswerEngineKind
+    var export: TableExport? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -16,6 +17,12 @@ struct AnswerCard: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+            }
+            if let export {
+                ShareLink(item: export.text, subject: Text(export.title), preview: SharePreview(export.title)) {
+                    Label("Share all \(export.title)", systemImage: "square.and.arrow.up")
+                }
+                .font(.subheadline.weight(.semibold))
             }
             Label(engine.rawValue, systemImage: "lock.iphone")
                 .font(.caption2)

@@ -281,17 +281,57 @@ struct ResultTableTests {
 
         let score = try await assistant.ask("How many student got the 422 score?", documentFilename: "results.pdf")
         #expect(score.engine == .table)
-        #expect(score.answer.answer == "2 entries in this PDF have a total score of 422. Example rows are quoted below.")
+        #expect(score.answer.answer == "In this PDF, 2 entries have a total score of 422. Example rows are quoted below.")
         #expect(score.answer.citations.map(\.pageNumber) == [1, 2])
 
         let anyColumn = try await assistant.ask("How many 422?", documentFilename: "results.pdf")
-        #expect(anyColumn.answer.answer == "422 appears as total score in 2 entries and as rank in 1 entry. Example rows are quoted below.")
+        #expect(anyColumn.answer.answer == "In this PDF, 3 entries contain 422: as total score in 2 and rank in 1. Example rows are quoted below.")
 
         let absent = try await assistant.ask("How many were absent in score?", documentFilename: "results.pdf")
-        #expect(absent.answer.answer.hasPrefix("2 entries in this PDF have a total score of ABSENT."))
+        #expect(absent.answer.answer.hasPrefix("In this PDF, 2 entries are marked ABSENT for total score."))
 
         let none = try await assistant.ask("How many got 999 score?", documentFilename: "results.pdf")
         #expect(none.answer == .doesNotSay)
+    }
+
+    @Test func listsRollNumbersAndSharesLongLists() async throws {
+        let assistant = DocumentAssistant(store: try await resultsStore(temporaryDirectory()), modelStatus: { .available })
+        let absent = try await assistant.ask("how absents are there? return those roll number", documentFilename: "results.pdf")
+        #expect(absent.engine == .table)
+        #expect(absent.answer.answer == "In this PDF, 2 entries are marked ABSENT for total score and rank. Their roll numbers: 90000000003, 90000000008. Example rows are quoted below.")
+        #expect(absent.export == nil)
+    }
+
+    @Test func longListsGoToTheShareButton() async throws {
+        let header = "RESULT S.No. Roll Number Score"
+        let rows = (1...250).map { "\($0) \(80000000000 + $0) \($0 % 2 == 0 ? "ABSENT" : "100")" }
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "big.pdf", pages: [page(1, ([header] + rows).joined(separator: " "))])
+        let assistant = DocumentAssistant(store: store, modelStatus: { .available })
+        let response = try await assistant.ask("list the roll numbers of absentees", documentFilename: "big.pdf")
+        #expect(response.answer.answer.contains("125 entries are marked ABSENT for score"))
+        #expect(response.answer.answer.contains("… and 25 more. Tap Share to get all 125."))
+        let export = try #require(response.export)
+        #expect(export.text.split(separator: "\n").count == 126)
+        #expect(export.text.hasPrefix("roll number\n80000000002\n"))
+    }
+
+    @Test func summarizesAResultsTable() async throws {
+        let assistant = DocumentAssistant(store: try await resultsStore(temporaryDirectory()), modelStatus: { .available })
+        for question in ["summaries what's in this pdf", "Summarize this PDF", "What is in this PDF?"] {
+            let response = try await assistant.ask(question, documentFilename: "results.pdf")
+            #expect(response.engine == .table)
+            let text = response.answer.answer
+            #expect(text.hasPrefix("This PDF is the EXAM BOARD PUBLISHED RESULT."))
+            #expect(text.contains("table of 8 entries on 2 pages, with the columns S.No., application number, roll number, total score and rank"))
+            #expect(text.contains("The total score ranges from 120 to 422"))
+            #expect(text.contains("2 entries are marked ABSENT"))
+            #expect(text.contains("The highest total score, 422, belongs to roll number 90000000002."))
+            #expect(response.answer.citations.first?.quote == "EXAM BOARD PUBLISHED RESULT")
+        }
+        // Ordinary PDFs still get the normal summary.
+        let shop = try await assistant.ask("Summarize this PDF", documentFilename: "text.pdf")
+        #expect(shop.engine != .table)
     }
 }
 

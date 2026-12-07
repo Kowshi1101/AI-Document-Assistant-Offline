@@ -54,9 +54,12 @@ nonisolated final class DocumentAssistant: Sendable {
         // Results tables (roll number → score → rank) are answered exactly from
         // their rows: a page of 50 rows has no sentences for a model to quote,
         // and counting needs every page, not the best few.
-        if let tableAnswer = try await TableAnswerer(store: store).answer(question, documentFilename: documentFilename) {
-            let checked = try await revalidatedAgainstStore(tableAnswer)
-            return try await finish(question, checked, engine: checked == .doesNotSay ? .none : .table, documentFilename: documentFilename)
+        if let table = try await TableAnswerer(store: store).answer(question, documentFilename: documentFilename) {
+            let checked = try await revalidatedAgainstStore(table.answer)
+            let isAnswered = checked != .doesNotSay
+            var response = try await finish(question, checked, engine: isAnswered ? .table : .none, documentFilename: documentFilename)
+            response.export = isAnswered ? table.export : nil
+            return response
         }
 
         let isSummary = TextRules.isSummaryRequest(question)

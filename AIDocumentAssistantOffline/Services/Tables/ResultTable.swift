@@ -57,6 +57,21 @@ nonisolated struct ResultTable: Sendable {
     /// as many columns as each row has cells.
     let columns: [Column]?
     let rows: [[String]]
+    /// Text after the last row, such as notes and "Page 1 of 120".
+    var footer: String = ""
+
+    /// The header before its column titles, e.g. "PUBLISHED RESULT OF ENTRANCE TEST 2026".
+    var title: String {
+        let starts = Column.allCases.compactMap { header.range(of: $0.headerPattern, options: [.regularExpression, .caseInsensitive])?.lowerBound }
+        guard let first = starts.min() else { return "" }
+        return String(header[..<first]).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The first sentence of the footer, e.g. "Result is displayed in ascending order of Roll Numbers."
+    var footerNote: String? {
+        let sentence = TextRules.sentences(footer).first?.trimmingCharacters(in: .whitespaces) ?? ""
+        return sentence.count >= 12 && sentence.contains(" ") ? sentence : nil
+    }
 
     static func rowText(_ row: [String]) -> String { row.joined(separator: " ") }
 
@@ -78,7 +93,12 @@ nonisolated struct ResultTable: Sendable {
                 }
                 guard rows.count >= 3 else { continue }
                 let header = tokens[..<start].joined(separator: " ")
-                return ResultTable(header: header, columns: columns(in: header, width: width), rows: rows)
+                return ResultTable(
+                    header: header,
+                    columns: columns(in: header, width: width),
+                    rows: rows,
+                    footer: tokens[index...].joined(separator: " ")
+                )
             }
         }
         return nil
@@ -105,15 +125,32 @@ nonisolated struct TableQuestion: Sendable {
     let isCount: Bool
     /// The value to count, such as "422" or "absent".
     let countValue: String?
+    /// The column to list for the matching rows: "return those roll numbers".
+    let listColumn: ResultTable.Column?
+
+    /// Status words that fill a score or rank cell, with their plural forms.
+    static let statusWords: [String: String] = [
+        "absent": "absent", "absents": "absent", "absentee": "absent", "absentees": "absent",
+        "withheld": "withheld", "disqualified": "disqualified", "cancelled": "cancelled",
+    ]
+    static let listWords: Set<String> = ["list", "return", "show", "give", "which", "who", "those", "their", "them", "print", "display", "get", "send"]
 
     init(_ question: String) {
         let words = TextRules.tokens(question)
         identifiers = words.filter { word in word.count >= 6 && word.filter(\.isNumber).count >= 5 }
-        columns = ResultTable.Column.allCases.filter { !$0.questionWords.isDisjoint(with: words) }
+        let named = ResultTable.Column.allCases.filter { !$0.questionWords.isDisjoint(with: words) }
+        let value = words.lazy.compactMap { word -> String? in
+            if word.allSatisfy(\.isNumber) && word.count < 6 { return word }
+            return Self.statusWords[word]
+        }.first
+        countValue = value
+        let wantsList = !Self.listWords.isDisjoint(with: words)
+        let listed = wantsList ? named.first { [.roll, .application, .name, .serial].contains($0) } : nil
         let lowered = question.lowercased()
-        isCount = lowered.contains("how many") || words.contains("count")
-        countValue = words.first { word in
-            (word.allSatisfy(\.isNumber) && word.count < 6) || word == "absent" || word == "withheld"
-        }
+        // "how many ...", "how absents are there", or "list the roll numbers of absentees".
+        isCount = lowered.contains("how many") || lowered.contains("how much") || words.contains("count")
+            || (words.contains("how") && value != nil) || (listed != nil && value != nil)
+        listColumn = listed
+        columns = named.filter { $0 != listed }
     }
 }

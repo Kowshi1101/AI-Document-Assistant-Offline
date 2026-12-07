@@ -44,4 +44,6 @@ nonisolated struct ChatResponse: Sendable {
     let answer: GroundedAnswer
     let engine: AnswerEngineKind
     let historyItem: ChatHistoryItem
+    /// A full list too long for the answer text (shared, not saved to history).
+    var export: TableExport? = nil
 }

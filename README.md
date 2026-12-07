@@ -33,7 +33,7 @@ Either way, the result has this shape:
 Grounding rules (ported from the original FastAPI backend):
 
 - Evidence pages must contain **every meaningful term** of the question, so a wall-color page cannot answer a floor-color question.
-- Results tables (rows like `S.No. Application Roll-number Score Rank`) are answered exactly from their rows, without the model: "score of 90000000002" quotes that roll number's row, and "how many got 422 score" counts matching rows across every page and quotes example rows (`Services/Tables/`).
+- Results tables (rows like `S.No. Application Roll-number Score Rank`) are answered exactly from their rows, without the model: "score of 90000000002" quotes that roll number's row, and "how many got 422 score" counts matching rows across every page and quotes example rows. "How many absents? return those roll numbers" lists them (the first 100 in the answer, all of them through **Share**), and "Summarize this PDF" describes the table: title, columns, row count, score range, ABSENT/WITHHELD counts and the top score (`Services/Tables/`).
 - Summaries follow the same rule for their topic: "Summarize this PDF" uses every page, but "Summary of round 1" uses only pages that mention *round* and the whole number *1*, and answers `The document does not say.` when none do.
 - Every quote must appear in the page text stored in SQLite. It is checked against the matched passage and then again against the database. When a model slightly alters a quote, it is replaced only by the stored sentence it closely matches (≥75% word overlap).
 - If no citation survives, the answer is exactly `The document does not say.` with no citations.

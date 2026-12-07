@@ -65,7 +65,7 @@ struct DocumentDetailView: View {
                 }
 
                 if let response = viewModel.response {
-                    AnswerCard(answer: response.answer, engine: response.engine)
+                    AnswerCard(answer: response.answer, engine: response.engine, export: response.export)
                 }
 
                 if let errorMessage = viewModel.errorMessage {

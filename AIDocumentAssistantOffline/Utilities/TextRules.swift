@@ -48,14 +48,19 @@ nonisolated enum TextRules {
     }
 
     static func isSummaryRequest(_ question: String) -> Bool {
-        let lowered = question.lowercased()
-        return ["summarize", "summarise", "summary", "overview", "key points", "main points", "brief", "tl;dr", "tldr"]
-            .contains { lowered.contains($0) }
+        let lowered = question.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+        let phrases = [
+            "summar", "overview", "key points", "main points", "brief", "tl;dr", "tldr",
+            "what's in this", "whats in this", "what is in this", "what is this pdf",
+            "what is this document", "what is this file", "what's this pdf", "what does this pdf contain",
+        ]
+        return phrases.contains { lowered.contains($0) }
     }
 
     /// Words that only ask for a summary or point at the whole PDF.
     static let summaryWords: Set<String> = [
         "summarize", "summarise", "summarized", "summarised", "summary", "summaries",
+        "contain", "contains", "inside",
         "overview", "key", "main", "points", "point", "brief", "briefly", "tl", "dr",
         "tldr", "short", "quick", "document", "pdf", "file", "whole", "entire", "all",
         "page", "pages", "content", "contents", "provide", "write", "show",

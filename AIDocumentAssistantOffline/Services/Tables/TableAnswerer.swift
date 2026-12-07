@@ -1,25 +1,45 @@
 import Foundation
 
+/// A full list that is too long to show in the answer, for the Share button.
+nonisolated struct TableExport: Sendable, Hashable {
+    let title: String
+    let text: String
+}
+
+nonisolated struct TableResult: Sendable {
+    let answer: GroundedAnswer
+    var export: TableExport? = nil
+}
+
 /// Answers questions about results-style tables exactly, without the language
-/// model: "What is the score of 90000000002?" finds that roll number's row, and
-/// "How many got a score of 422?" counts matching rows across the whole PDF.
-/// Every answer quotes real rows, so the usual citation checks still apply.
+/// model:
+/// - "What is the score of 90000000002?" reads that roll number's row.
+/// - "How many got a score of 422?" counts matching rows across the whole PDF,
+///   and "... return those roll numbers" lists them.
+/// - "Summarize this PDF" describes the table: title, columns, row count,
+///   value ranges and status counts such as ABSENT.
+/// Every answer quotes real text from the pages, so the usual checks still apply.
 nonisolated struct TableAnswerer: Sendable {
     let store: LocalDocumentStore
 
     /// Rows quoted under a count answer.
     static let exampleRows = 3
+    /// Values listed inside the answer text; the rest go to the Share list.
+    static let listedInline = 100
 
-    /// An answer, or nil when the question is not a table lookup (the normal
+    /// An answer, or nil when the question is not a table question (the normal
     /// question flow then handles it).
-    func answer(_ question: String, documentFilename: String) async throws -> GroundedAnswer? {
+    func answer(_ question: String, documentFilename: String) async throws -> TableResult? {
+        if TextRules.isSummaryRequest(question) && TextRules.summaryTopicTerms(question).isEmpty {
+            return try await summary(documentFilename: documentFilename)
+        }
         let parsed = TableQuestion(question)
         if parsed.isCount, let value = parsed.countValue, parsed.identifiers.isEmpty {
-            return try await count(value, columns: parsed.columns, documentFilename: documentFilename)
+            return try await count(value, columns: parsed.columns, listing: parsed.listColumn, documentFilename: documentFilename)
         }
         for identifier in parsed.identifiers {
             if let answer = try await row(for: identifier, asking: parsed.columns, documentFilename: documentFilename) {
-                return answer
+                return TableResult(answer: answer)
             }
         }
         return nil
@@ -51,7 +71,7 @@ nonisolated struct TableAnswerer: Sendable {
                 guard let index = columns.firstIndex(of: column) else { return nil }
                 return "the \(column.label(header: table.header)) is \(row[index])"
             }
-            return "For \(subject), " + Self.list(parts) + "."
+            return "For \(subject), " + list(parts) + "."
         }
         let parts = columns.indices
             .filter { $0 != matched && columns[$0] != .serial }
@@ -59,51 +79,178 @@ nonisolated struct TableAnswerer: Sendable {
         return "For \(subject): " + parts.joined(separator: ", ") + "."
     }
 
-    // MARK: Counting
+    // MARK: Counting and listing
 
-    private func count(_ value: String, columns asked: [ResultTable.Column], documentFilename: String) async throws -> GroundedAnswer? {
+    private func count(
+        _ value: String,
+        columns asked: [ResultTable.Column],
+        listing listColumn: ResultTable.Column?,
+        documentFilename: String
+    ) async throws -> TableResult? {
         let pages = try await store.pages(containingWord: value, filename: documentFilename)
         var header: String?
+        var columnOrder: [ResultTable.Column] = []
         var counts: [ResultTable.Column: Int] = [:]
-        var examples: [ResultTable.Column: [Citation]] = [:]
+        var matchedRows = 0
+        var examples: [Citation] = []
+        var listed: [String] = []
         var sawTable = false
 
         for page in pages {
             guard let table = ResultTable.parse(page.text), let columns = table.columns else { continue }
             sawTable = true
             header = header ?? table.header
+            if columnOrder.isEmpty { columnOrder = columns }
             let searched = asked.isEmpty
-                ? columns.filter { ![.serial, .application, .roll].contains($0) }
+                ? columns.filter { ![.serial, .application, .roll, .name].contains($0) }
                 : asked.filter(columns.contains)
+            let listIndex = listColumn.flatMap { columns.firstIndex(of: $0) }
             for row in table.rows {
+                var rowMatches = false
                 for column in searched {
                     guard let index = columns.firstIndex(of: column), row[index].lowercased() == value else { continue }
                     counts[column, default: 0] += 1
-                    if examples[column, default: []].count < Self.exampleRows {
-                        examples[column, default: []].append(
-                            Citation(filename: page.filename, pageNumber: page.pageNumber, quote: ResultTable.rowText(row))
-                        )
-                    }
+                    rowMatches = true
                 }
+                guard rowMatches else { continue }
+                matchedRows += 1
+                if examples.count < Self.exampleRows {
+                    examples.append(Citation(filename: page.filename, pageNumber: page.pageNumber, quote: ResultTable.rowText(row)))
+                }
+                if let listIndex { listed.append(row[listIndex]) }
             }
         }
 
         // Not a results table: let the normal question flow answer.
         guard sawTable, let header else { return nil }
-        let found = counts.filter { $0.value > 0 }.sorted { $0.value > $1.value }
-        guard !found.isEmpty else { return .doesNotSay }
-
-        let shownValue = value.allSatisfy(\.isNumber) ? value : value.uppercased()
-        let text: String
-        if found.count == 1, let (column, total) = found.first {
-            text = "\(total) \(total == 1 ? "entry" : "entries") in this PDF \(total == 1 ? "has" : "have") a \(column.label(header: header)) of \(shownValue)."
-        } else {
-            let parts = found.map { "as \($0.key.label(header: header)) in \($0.value) \($0.value == 1 ? "entry" : "entries")" }
-            text = "\(shownValue) appears " + Self.list(parts) + "."
+        let found = counts.filter { $0.value > 0 }.sorted {
+            (columnOrder.firstIndex(of: $0.key) ?? 0) < (columnOrder.firstIndex(of: $1.key) ?? 0)
         }
-        var seen = Set<String>()
-        let citations = found.flatMap { examples[$0.key] ?? [] }.filter { seen.insert($0.id).inserted }
-        return GroundedAnswer(answer: text + " Example rows are quoted below.", citations: citations)
+        guard !found.isEmpty else { return TableResult(answer: .doesNotSay) }
+
+        let isNumber = value.allSatisfy(\.isNumber)
+        let shownValue = isNumber ? value : value.uppercased()
+        func has(_ total: Int, _ column: ResultTable.Column) -> String {
+            let label = column.label(header: header)
+            let entries = Self.entries(total)
+            return isNumber
+                ? "\(entries) \(total == 1 ? "has" : "have") a \(label) of \(shownValue)"
+                : "\(entries) \(total == 1 ? "is" : "are") marked \(shownValue) for \(label)"
+        }
+
+        var text: String
+        if found.count == 1, let only = found.first {
+            text = "In this PDF, \(has(only.value, only.key))."
+        } else if found.allSatisfy({ $0.value == matchedRows }) {
+            // The same rows match in every column, e.g. "ABSENT ABSENT".
+            let labels = Self.list(found.map { $0.key.label(header: header) })
+            let verb = matchedRows == 1 ? (isNumber ? "has" : "is") : (isNumber ? "have" : "are")
+            text = isNumber
+                ? "In this PDF, \(Self.entries(matchedRows)) \(verb) \(shownValue) as their \(labels)."
+                : "In this PDF, \(Self.entries(matchedRows)) \(verb) marked \(shownValue) for \(labels)."
+        } else {
+            let parts = found.map { "\($0.key.label(header: header)) in \($0.value.formatted())" }
+            text = "In this PDF, \(Self.entries(matchedRows)) \(matchedRows == 1 ? "contains" : "contain") \(shownValue): as " + Self.list(parts) + "."
+        }
+
+        var export: TableExport?
+        if let listColumn {
+            let label = listColumn.label(header: header)
+            let shown = listed.prefix(Self.listedInline)
+            text += " Their \(label)s: " + shown.joined(separator: ", ")
+            if listed.count > shown.count {
+                text += ", … and \((listed.count - shown.count).formatted()) more. Tap Share to get all \(listed.count.formatted())."
+                let title = "\(listed.count.formatted()) \(label)s (\(shownValue))"
+                export = TableExport(title: title, text: ([label] + listed).joined(separator: "\n"))
+            } else {
+                text += "."
+            }
+        }
+        text += examples.count == 1 ? " An example row is quoted below." : " Example rows are quoted below."
+        return TableResult(answer: GroundedAnswer(answer: text, citations: examples), export: export)
+    }
+
+    // MARK: Summary
+
+    /// Describes a results-table PDF, or nil when its first page is not one.
+    private func summary(documentFilename: String) async throws -> TableResult? {
+        let pages = try await store.pagesForDocument(filename: documentFilename)
+        guard let firstPage = pages.first,
+              let first = ResultTable.parse(firstPage.text),
+              let columns = first.columns else { return nil }
+
+        var rowCount = 0
+        var tablePages = 0
+        var numbers: [ResultTable.Column: (min: Int, max: Int, sum: Int, count: Int)] = [:]
+        var statuses: [String: Int] = [:]
+        var best: (value: Int, row: [String], page: Int)?
+        let scoreIndex = columns.firstIndex(of: .score)
+        let summarised = columns.indices.filter { ![.serial, .application, .roll, .name].contains(columns[$0]) }
+
+        for page in pages {
+            guard let table = ResultTable.parse(page.text), table.columns == columns else { continue }
+            tablePages += 1
+            rowCount += table.rows.count
+            for row in table.rows {
+                var rowStatuses = Set<String>()
+                for index in summarised {
+                    let cell = row[index]
+                    if let number = Int(cell) {
+                        var stats = numbers[columns[index]] ?? (number, number, 0, 0)
+                        stats = (min(stats.min, number), max(stats.max, number), stats.sum + number, stats.count + 1)
+                        numbers[columns[index]] = stats
+                        if index == scoreIndex, number > (best?.value ?? .min) {
+                            best = (number, row, page.pageNumber)
+                        }
+                    } else {
+                        rowStatuses.insert(cell.uppercased())
+                    }
+                }
+                for status in rowStatuses { statuses[status, default: 0] += 1 }
+            }
+        }
+
+        let header = first.header
+        var sentences: [String] = []
+        var citations: [Citation] = []
+        if !first.title.isEmpty {
+            sentences.append("This PDF is the \(first.title).")
+            citations.append(Citation(filename: firstPage.filename, pageNumber: firstPage.pageNumber, quote: first.title))
+        }
+        let names = columns.map { $0.label(header: header) }
+        sentences.append("It is a table of \(Self.entries(rowCount)) on \(tablePages.formatted()) pages, with the columns " + Self.list(names) + ".")
+        if let note = first.footerNote {
+            sentences.append(note)
+            citations.append(Citation(filename: firstPage.filename, pageNumber: firstPage.pageNumber, quote: note))
+        }
+        for index in summarised {
+            guard let stats = numbers[columns[index]], stats.count > 0 else { continue }
+            let label = columns[index].label(header: header)
+            var sentence = "The \(label) ranges from \(stats.min.formatted()) to \(stats.max.formatted())"
+            if columns[index] != .rank {
+                let average = Double(stats.sum) / Double(stats.count)
+                sentence += " (average \(average.formatted(.number.precision(.fractionLength(0)))))"
+            }
+            sentences.append(sentence + " across \(Self.entries(stats.count)).")
+        }
+        if !statuses.isEmpty {
+            let parts = statuses.sorted { $0.value > $1.value }.map { "\(Self.entries($0.value)) \($0.value == 1 ? "is" : "are") marked \($0.key)" }
+            sentences.append(Self.list(parts) + ".")
+        }
+        if let best, let scoreIndex, let rollIndex = columns.firstIndex(of: .roll) ?? columns.firstIndex(of: .application) {
+            sentences.append("The highest \(columns[scoreIndex].label(header: header)), \(best.value), belongs to \(columns[rollIndex].label(header: header)) \(best.row[rollIndex]).")
+            citations.append(Citation(filename: documentFilename, pageNumber: best.page, quote: ResultTable.rowText(best.row)))
+        }
+        if citations.isEmpty, let row = first.rows.first {
+            citations.append(Citation(filename: firstPage.filename, pageNumber: firstPage.pageNumber, quote: ResultTable.rowText(row)))
+        }
+        return TableResult(answer: GroundedAnswer(answer: sentences.joined(separator: " "), citations: citations))
+    }
+
+    // MARK: Wording
+
+    private static func entries(_ count: Int) -> String {
+        "\(count.formatted()) \(count == 1 ? "entry" : "entries")"
     }
 
     private static func list(_ parts: [String]) -> String {
