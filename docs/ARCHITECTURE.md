@@ -16,12 +16,12 @@ flowchart TD
     end
 
     subgraph ASK["2 · Ask a question about one PDF"]
-        G[Open a PDF card<br/>type a question] --> TB{Results-table question?<br/>roll number, how many}
+        G[Open a PDF card<br/>type a question] --> TB{Results-table question?<br/>roll number, how many,<br/>above / top N / average}
         TB -- yes --> TR[Read the matching rows exactly<br/>count across every page]
         TR --> V
         TB -- no --> H{Summary request?}
         H -- yes --> T{Any topic words left?<br/>e.g. 'summary of round 1'}
-        T -- "no: 'summarize this PDF'" --> I[Take every page<br/>of this PDF]
+        T -- "no: 'summarize this PDF'" --> I[Take every page of this PDF<br/>over 12 pages: one summary per section]
         T -- "yes: round, 1" --> J
         H -- no --> J[Search this PDF for pages that<br/>contain ALL the key words]
         J -- no pages --> N
@@ -65,7 +65,7 @@ AIDocumentAssistantOffline/
 │   ├── Storage/LocalDocumentStore.swift  SQLite + FTS5 (Application Support)
 │   ├── Tables/                       exact answers from results tables
 │   │   ├── ResultTable.swift            finds header columns and rows on a page
-│   │   └── TableAnswerer.swift          roll-number lookup, "how many" counts
+│   │   └── TableAnswerer.swift          roll-number lookup, counts, ranges, top N, average
 │   └── AI/
 │       ├── AnswerGenerating.swift        protocol every answer engine follows
 │       ├── FoundationModelAnswerEngine.swift  Apple on-device model
@@ -83,6 +83,21 @@ AIDocumentAssistantOffline/
 1. **Only this PDF.** Search and answers are filtered by the selected PDF's filename.
 2. **All key words must be on the page.** "What color is the floor?" needs a page containing *floor*. A page about wall color is never used. Summaries follow the same rule for their topic: "Tell me the summary of round 1" needs pages with *round* and the whole number *1*; "Summarize this PDF" has no topic, so it uses every page.
 3. **Every quote must exist in the stored page text.** If no quote survives, the answer is exactly `The document does not say.`
+
+## Edge cases handled
+
+| Area | What happens |
+| --- | --- |
+| Same filename, different PDF | Kept as `name (2).pdf` (files are told apart by a SHA-256 fingerprint) |
+| App stopped mid-import | Pages are saved every 50; the card says "Import stopped at page X of Y" |
+| Garbled or very short text layer | The page is read again with Vision OCR |
+| Words split across lines (`informa-`/`tion`) | Joined back before saving |
+| Removing a PDF | Touch and hold → Delete PDF removes pages, index and its history |
+| Long PDF summary | One summary per 12-page section, up to 8 sections |
+| Model rewords a quote | Extractive engine answers from the real sentence instead |
+| Long table lists | First 100 shown, all of them via Share; the list is kept in History |
+| PDF re-imported with new text | Old history answers are marked outdated |
+| New question after a search | Old search results are cleared |
 
 ## Two apps, side by side
 

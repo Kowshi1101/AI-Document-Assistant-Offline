@@ -33,11 +33,12 @@ Either way, the result has this shape:
 Grounding rules (ported from the original FastAPI backend):
 
 - Evidence pages must contain **every meaningful term** of the question, so a wall-color page cannot answer a floor-color question.
-- Results tables (rows like `S.No. Application Roll-number Score Rank`) are answered exactly from their rows, without the model: "score of 90000000002" quotes that roll number's row, and "how many got 422 score" counts matching rows across every page and quotes example rows. "How many absents? return those roll numbers" lists them (the first 100 in the answer, all of them through **Share**), and "Summarize this PDF" describes the table: title, columns, row count, score range, ABSENT/WITHHELD counts and the top score (`Services/Tables/`).
+- Results tables (rows like `S.No. Application Roll-number Score Rank`) are answered exactly from their rows, without the model: "score of 90000000002" quotes that roll number's row, and "how many got 422 score" counts matching rows across every page and quotes example rows. "How many absents? return those roll numbers" lists them (the first 100 in the answer, all of them through **Share**), "Summarize this PDF" describes the table: title, columns, row count, score range, ABSENT/WITHHELD counts and the top score. Range, top-N and average questions are answered from every row too: "how many scored above 600", "between 400 and 500", "top 10 scores", "average score" (`Services/Tables/`).
 - Summaries follow the same rule for their topic: "Summarize this PDF" uses every page, but "Summary of round 1" uses only pages that mention *round* and the whole number *1*, and answers `The document does not say.` when none do.
 - Every quote must appear in the page text stored in SQLite. It is checked against the matched passage and then again against the database. When a model slightly alters a quote, it is replaced only by the stored sentence it closely matches (≥75% word overlap).
 - If no citation survives, the answer is exactly `The document does not say.` with no citations.
-- Every completed question is saved with its answer, citations, PDF filename and timestamp.
+- When the model's wording can't be matched to a stored sentence, the extractive engine answers instead of giving up.
+- Every completed question is saved with its answer, citations, PDF filename and timestamp, plus the full **Share** list for long table answers. If the PDF is later re-imported with different text, its old answers are marked as outdated in History.
 
 ## Supported devices
 
@@ -56,7 +57,12 @@ If the model is not ready, the readiness screen explains why (not supported, tur
 
 ## Storage location
 
-`<app container>/Library/Application Support/AIDocumentAssistantOffline/documents.sqlite3` (WAL mode). The tables match the old backend: `documents`, `pages`, `page_search` (FTS5) and `chat_history`. Data persists across app restarts and is included in the user's device backup. Re-importing a PDF with the same filename replaces its pages and keeps its question history. Deleting the app deletes the data.
+`<app container>/Library/Application Support/AIDocumentAssistantOffline/documents.sqlite3` (WAL mode). The tables match the old backend: `documents`, `pages`, `page_search` (FTS5) and `chat_history`. Data persists across app restarts and is included in the user's device backup. Each PDF is identified by a SHA-256 fingerprint of its file:
+
+- Re-importing the same PDF replaces its pages and keeps its question history.
+- A different PDF with the same filename is kept beside the first as `name (2).pdf`.
+- Pages are saved in batches of 50 while importing. If the app is stopped mid-import, the card says where it stopped; adding the PDF again finishes it.
+- Touch and hold a PDF card and choose **Delete PDF** to remove its pages, search index and history from the app (the original file is not touched). Deleting the app deletes all data.
 
 PDFs indexed by the old Mac backend live in that backend's own database and are **not** copied to the iPhone. Import them again in the app. The old backend data is left untouched.
 
@@ -68,7 +74,9 @@ To add a bundled quantized model for non-Apple-Intelligence devices (for example
 
 ## Limitations
 
-- Apple's model has a 4,096-token context. At most 4 passages (questions) or 12 pages (summaries) are sent, trimmed to about 6,000 characters. Long PDFs are summarized from a sample of pages, and a summary may cite only some of them.
+- Apple's model has a 4,096-token context. At most 4 passages (questions) or 12 pages (summaries) are sent, trimmed to about 6,000 characters. PDFs longer than 12 pages are summarized in sections (up to 8 sections, each from evenly spaced pages), so very long PDFs are still summarized from a sample.
+- An answer that needs two pages together, or a comparison between pages, may come back as `The document does not say.`
+- Results-table answers need a header row and a serial-number column (`S.No.`).
 - Search matches word prefixes and is not semantic. Questions whose wording differs from the PDF may return `The document does not say.`
 - OCR quality depends on scan quality. Handwriting is not supported reliably.
 - Password-protected PDFs must be unlocked before import.
@@ -84,7 +92,7 @@ To add a bundled quantized model for non-Apple-Intelligence devices (for example
 
 Open `AIDocumentAssistantOffline.xcodeproj` in Xcode 26.4+ and run the `AIDocumentAssistantOffline` scheme.
 
-Unit tests (`AIDocumentAssistantOfflineTests`) cover persistence across a store restart, PDF-scoped search and history, wrong-subject citation rejection, invented-quote rejection, extractive fallback, and the JSON shape. They also generate a mixed searchable + color-scanned PDF and check OCR and 1-based page numbers. On a physical Apple Intelligence iPhone, an extra test asks the real on-device model.
+Unit tests (`AIDocumentAssistantOfflineTests`, 43 tests in 9 suites) cover persistence across a store restart, PDF-scoped search and history, wrong-subject citation rejection, invented-quote rejection, extractive fallback, sectioned summaries, the JSON shape, results-table lookups, counts, ranges, top-N and averages (on made-up rows), import edge cases (same name, interrupted import, garbled text, hyphenation), Delete PDF, and the history/stale-result screen fixes. They also generate a mixed searchable + color-scanned PDF and check OCR and 1-based page numbers. On a physical Apple Intelligence iPhone, an extra test asks the real on-device model.
 
 ```bash
 xcodebuild test -project AIDocumentAssistantOffline.xcodeproj -scheme AIDocumentAssistantOffline -destination 'platform=iOS,name=<your iPhone>' -only-testing:AIDocumentAssistantOfflineTests
