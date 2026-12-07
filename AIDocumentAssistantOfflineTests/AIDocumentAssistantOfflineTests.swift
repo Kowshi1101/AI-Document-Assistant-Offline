@@ -593,3 +593,46 @@ struct OnDeviceModelTests {
         #expect(!summary.answer.citations.isEmpty)
     }
 }
+
+struct ScreenEdgeCaseTests {
+    @Test func shareListIsKeptInHistory() async throws {
+        let header = "RESULT S.No. Roll Number Score"
+        let rows = (1...250).map { "\($0) \(80000000000 + $0) \($0 % 2 == 0 ? "ABSENT" : "100")" }
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "big.pdf", pages: [page(1, ([header] + rows).joined(separator: " "))])
+        let assistant = DocumentAssistant(store: store, modelStatus: { .available })
+        let response = try await assistant.ask("list the roll numbers of absentees", documentFilename: "big.pdf")
+
+        let saved = try #require(try await assistant.history(documentFilename: "big.pdf").first)
+        #expect(saved.export != nil && saved.export == response.export)
+        #expect(!saved.isOutdated)
+    }
+
+    @Test func historyIsMarkedOutdatedWhenThePDFChanges() async throws {
+        let store = try await seededStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        _ = try await assistant.ask("What time does the shop open?", documentFilename: "text.pdf")
+        #expect(try await assistant.history(documentFilename: "text.pdf").first?.isOutdated == false)
+
+        try await store.replaceDocument(filename: "text.pdf", pages: [page(1, "The shop opens at ten a.m.")])
+        #expect(try await assistant.history(documentFilename: "text.pdf").first?.isOutdated == true)
+    }
+
+    @Test func askingSomethingNewClearsOldSearchResults() async throws {
+        let store = try await seededStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let document = try #require(try await store.listDocuments().first { $0.filename == "text.pdf" })
+        let viewModel = DocumentDetailViewModel(document: document, assistant: assistant)
+
+        viewModel.query = "shop"
+        await viewModel.search()
+        #expect(!viewModel.results.isEmpty)
+        await viewModel.ask()
+        #expect(!viewModel.results.isEmpty)
+
+        viewModel.query = "What colour are the walls?"
+        await viewModel.ask()
+        #expect(viewModel.results.isEmpty && !viewModel.hasSearched)
+        #expect(viewModel.response != nil)
+    }
+}

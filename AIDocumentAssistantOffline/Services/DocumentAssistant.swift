@@ -51,8 +51,25 @@ nonisolated final class DocumentAssistant: Sendable {
         try await store.search(query, filename: documentFilename, limit: 20)
     }
 
+    /// Saved questions, newest first, each checked against the stored pages:
+    /// an answer whose quotes are no longer in its PDF is marked outdated.
     func history(documentFilename: String? = nil) async throws -> [ChatHistoryItem] {
-        try await store.chatHistory(documentFilename: documentFilename)
+        var items = try await store.chatHistory(documentFilename: documentFilename)
+        var pageCache: [String: String?] = [:]
+        for index in items.indices {
+            for citation in items[index].citations {
+                let key = "\(citation.filename)#\(citation.pageNumber)"
+                if pageCache[key] == nil {
+                    pageCache[key] = .some(try await store.pageText(filename: citation.filename, pageNumber: citation.pageNumber))
+                }
+                let text = pageCache[key] ?? nil
+                if !TextRules.normalise(text ?? "").contains(TextRules.normalise(citation.quote)) {
+                    items[index].isOutdated = true
+                    break
+                }
+            }
+        }
+        return items
     }
 
     // MARK: Questions
@@ -69,8 +86,9 @@ nonisolated final class DocumentAssistant: Sendable {
         if let table = try await TableAnswerer(store: store).answer(question, documentFilename: documentFilename) {
             let checked = try await revalidatedAgainstStore(table.answer)
             let isAnswered = checked != .doesNotSay
-            var response = try await finish(question, checked, engine: isAnswered ? .table : .none, documentFilename: documentFilename)
-            response.export = isAnswered ? table.export : nil
+            let export = isAnswered ? table.export : nil
+            var response = try await finish(question, checked, engine: isAnswered ? .table : .none, documentFilename: documentFilename, export: export)
+            response.export = export
             return response
         }
 
@@ -184,8 +202,8 @@ nonisolated final class DocumentAssistant: Sendable {
         return kept.isEmpty ? .doesNotSay : GroundedAnswer(answer: answer.answer, citations: kept)
     }
 
-    private func finish(_ question: String, _ answer: GroundedAnswer, engine: AnswerEngineKind, documentFilename: String) async throws -> ChatResponse {
-        let saved = try await store.saveChat(question: question, answer: answer, documentFilename: documentFilename)
+    private func finish(_ question: String, _ answer: GroundedAnswer, engine: AnswerEngineKind, documentFilename: String, export: TableExport? = nil) async throws -> ChatResponse {
+        let saved = try await store.saveChat(question: question, answer: answer, documentFilename: documentFilename, export: export)
         return ChatResponse(answer: answer, engine: engine, historyItem: saved)
     }
 

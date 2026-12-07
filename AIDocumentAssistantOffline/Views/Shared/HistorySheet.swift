@@ -48,11 +48,22 @@ private struct HistoryRow: View {
                     .foregroundStyle(.secondary)
             }
             .font(.caption)
+            if item.isOutdated {
+                Label("This PDF has changed since; some quotes are no longer in it.", systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            }
             Text(item.answer)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+            if let export = item.export {
+                ShareLink(item: export.text, subject: Text(export.title), preview: SharePreview(export.title)) {
+                    Label("Share all \(export.title)", systemImage: "square.and.arrow.up")
+                }
+                .font(.caption.weight(.semibold))
+            }
             ForEach(item.citations) { citation in
                 Text("PDF page \(citation.pageNumber): \u{201C}\(citation.quote)\u{201D}")
                     .font(.caption2)

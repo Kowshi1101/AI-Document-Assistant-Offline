@@ -10,6 +10,9 @@ final class DocumentDetailViewModel {
 
     var query = ""
     private(set) var results: [PageMatch] = []
+    /// The search that produced `results`, so they are not shown under an
+    /// answer to a different question.
+    private var resultsQuery = ""
     private(set) var hasSearched = false
     private(set) var response: ChatResponse?
     private(set) var history: [ChatHistoryItem] = []
@@ -32,7 +35,9 @@ final class DocumentDetailViewModel {
         errorMessage = nil
         do {
             results = try await assistant.search(trimmedQuery, documentFilename: document.filename)
+            resultsQuery = trimmedQuery
             hasSearched = true
+            if response?.historyItem.question != trimmedQuery { response = nil }
         } catch {
             errorMessage = "Search failed: \(error.localizedDescription)"
         }
@@ -44,6 +49,10 @@ final class DocumentDetailViewModel {
         isAsking = true
         response = nil
         errorMessage = nil
+        if resultsQuery != trimmedQuery {
+            results = []
+            hasSearched = false
+        }
         do {
             response = try await assistant.ask(trimmedQuery, documentFilename: document.filename)
             await loadHistory()

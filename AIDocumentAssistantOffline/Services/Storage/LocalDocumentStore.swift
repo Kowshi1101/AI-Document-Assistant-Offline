@@ -381,23 +381,24 @@ actor LocalDocumentStore {
     // MARK: - History
 
     @discardableResult
-    func saveChat(question: String, answer: GroundedAnswer, documentFilename: String?) throws -> ChatHistoryItem {
+    func saveChat(question: String, answer: GroundedAnswer, documentFilename: String?, export: TableExport? = nil) throws -> ChatHistoryItem {
         let createdAt = Self.timestamp()
         let citationsData = try JSONEncoder().encode(answer.citations)
+        let exportJSON = try export.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
         let filename = documentFilename.flatMap { $0.isEmpty ? nil : $0 }
         try run(
-            "INSERT INTO chat_history(question, answer, citations_json, document_filename, created_at) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO chat_history(question, answer, citations_json, document_filename, created_at, export_json) VALUES (?, ?, ?, ?, ?, ?)",
             [.text(question), .text(answer.answer), .text(String(decoding: citationsData, as: UTF8.self)),
-             filename.map(Binding.text) ?? .null, .text(createdAt)]
+             filename.map(Binding.text) ?? .null, .text(createdAt), exportJSON.map(Binding.text) ?? .null]
         )
         return ChatHistoryItem(
             id: sqlite3_last_insert_rowid(db), question: question, answer: answer.answer,
-            citations: answer.citations, documentFilename: filename, createdAt: createdAt
+            citations: answer.citations, documentFilename: filename, createdAt: createdAt, export: export
         )
     }
 
     func chatHistory(documentFilename: String? = nil, limit: Int = 100) throws -> [ChatHistoryItem] {
-        var sql = "SELECT id, question, answer, citations_json, document_filename, created_at FROM chat_history"
+        var sql = "SELECT id, question, answer, citations_json, document_filename, created_at, export_json FROM chat_history"
         var bindings: [Binding] = []
         if let documentFilename {
             sql += " WHERE document_filename = ?"
@@ -414,7 +415,9 @@ actor LocalDocumentStore {
                 answer: Self.string(statement, 2),
                 citations: citations,
                 documentFilename: sqlite3_column_type(statement, 4) == SQLITE_NULL ? nil : Self.string(statement, 4),
-                createdAt: Self.string(statement, 5)
+                createdAt: Self.string(statement, 5),
+                export: sqlite3_column_type(statement, 6) == SQLITE_NULL
+                    ? nil : try? JSONDecoder().decode(TableExport.self, from: Data(Self.string(statement, 6).utf8))
             )
         }
     }

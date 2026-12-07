@@ -1,7 +1,7 @@
 import Foundation
 
 /// A full list that is too long to show in the answer, for the Share button.
-nonisolated struct TableExport: Sendable, Hashable {
+nonisolated struct TableExport: Codable, Sendable, Hashable {
     let title: String
     let text: String
 }
