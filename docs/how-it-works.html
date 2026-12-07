@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline PDF Assistant</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700;800&family=Red+Hat+Text:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a clear technical explainer for the app's owner and teammates
+   IDEA a transit route map: a PDF and a question travel stations inside the iPhone
+   PICTURE the live route diagram with a moving token, inside an "iPhone" boundary, cloud crossed out
+   COLOUR navy ground both themes; cyan = import line, yellow = ask line, red = rejected, cobalt = boundary
+   TYPE Red Hat Display 800 + Red Hat Text
+   LAYOUT title across the top, route full width, explanation panel beside it at 900px+, stacked on phones */
+:root{color-scheme:dark;--bg:#0b1433;--panel:#131d45;--panel2:#1a2656;--ink:#eef1ff;--mute:#a9b3d9;--rule:#2a376f;--blue:#3b4fd8;--cyan:#4fc1c6;--yellow:#f7e463;--red:#e8452c}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;letter-spacing:-.02em;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,52px);font-weight:800;text-wrap:balance;max-width:18ch}
+h2{font-size:clamp(26px,3.2vw,34px);font-weight:800;margin-bottom:10px}
+h3{font-size:20px;font-weight:700}
+p{margin:0 0 12px}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lede{color:var(--mute);max-width:62ch;margin-top:14px;font-size:17px}
+.top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:end;gap:20px}
+.offline{display:flex;align-items:center;gap:12px;background:var(--panel);border:1px solid var(--rule);border-radius:14px;padding:12px 16px;font-size:14px;color:var(--mute)}
+.offline b{color:var(--ink);display:block;font-size:15px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:28px 0 14px}
+button{font:600 15px "Red Hat Text",system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--rule);border-radius:999px;min-height:44px;padding:0 18px;cursor:pointer}
+button:hover{background:var(--panel2)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--yellow);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.play{background:var(--blue);border-color:var(--blue)}
+.stage{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+@media(min-width:900px){.stage{grid-template-columns:minmax(0,1fr) 340px}}
+.map{background:var(--panel);border:1px solid var(--rule);border-radius:18px;padding:8px}
+.fig{position:relative;min-height:360px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.hit{cursor:pointer}
+.info{background:var(--panel2);border-radius:18px;padding:20px;border-top:6px solid var(--cyan)}
+.info.ask{border-top-color:var(--yellow)}
+.info .step{color:var(--mute);font-size:14px}
+.info h3{margin:4px 0 10px;font-size:24px}
+.info dl{margin:14px 0 0;display:grid;gap:10px}
+.info dt{font-size:13px;color:var(--mute)}
+.info dd{margin:0}
+code{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--cyan);overflow-wrap:anywhere}
+.ex{background:var(--bg);border-radius:10px;padding:10px 12px;font-size:15px}
+.sim{display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+@media(min-width:900px){.sim{grid-template-columns:minmax(0,5fr) minmax(0,7fr)}}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:18px;padding:20px}
+label{display:block;font-size:14px;color:var(--mute);margin:12px 0 6px}
+input,select{width:100%;font:16px "Red Hat Text",system-ui,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:10px;min-height:44px;padding:0 12px}
+.presets{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.presets button{font-size:14px;min-height:40px;padding:0 14px}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 14px}
+.chip{border-radius:999px;padding:3px 10px;font-size:14px;background:var(--panel2)}
+.chip.key{background:var(--yellow);color:#14163a;font-weight:600}
+.chip.drop{color:var(--mute);text-decoration:line-through}
+.pages{display:grid;gap:8px;margin:6px 0 16px}
+.pg{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:start;padding:10px 12px;border-radius:12px;background:var(--bg);border:1px solid var(--rule)}
+.pg.hit-yes{border-color:var(--cyan)}
+.pg.hit-no{opacity:.55}
+.pg .n{font:700 14px "Red Hat Display",sans-serif;white-space:nowrap;padding:2px 8px;border-radius:8px;background:var(--panel2)}
+.pg.hit-yes .n{background:var(--cyan);color:#0b1433}
+.pg small{display:block;color:var(--mute);font-size:13px;margin-top:4px}
+.answer{border-radius:14px;padding:14px 16px;background:var(--panel2);border-left:6px solid var(--cyan)}
+.answer.no{border-left-color:var(--red)}
+.answer .cite{color:var(--mute);font-size:14px;margin-top:8px}
+.note{color:var(--mute);font-size:13px;margin-top:12px}
+.layers{display:grid;gap:0}
+.layer{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:16px 18px;background:var(--panel);border:1px solid var(--rule);border-radius:14px}
+@media(min-width:720px){.layer{grid-template-columns:220px minmax(0,1fr)}}
+.layer h3{font-size:18px}
+.layer p{color:var(--mute);font-size:14px;margin:4px 0 0}
+.files{display:flex;flex-wrap:wrap;gap:6px;align-content:start}
+.files span{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);border:1px solid var(--rule);border-radius:8px;padding:4px 8px}
+.down{text-align:center;color:var(--mute);font-size:13px;padding:4px 0}
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:14px;margin-top:18px}
+.rules div{background:var(--panel);border-radius:14px;padding:16px;border-top:4px solid var(--red)}
+.rules b{display:block;font-family:"Red Hat Display",sans-serif;font-size:18px;margin-bottom:4px}
+.rules p{color:var(--mute);font-size:15px;margin:0}
+footer{color:var(--mute);font-size:14px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band" style="padding-bottom:0">
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1>Your PDFs never leave the iPhone</h1>
+        <p class="lede">AI Document Assistant reads, stores, searches and answers questions about your PDFs entirely on the device. Press Play to follow a PDF, then a question, through each step.</p>
+      </div>
+      <div class="offline" role="note">
+        <svg width="40" height="32" viewBox="0 0 40 32" aria-hidden="true"><path d="M10 26a8 8 0 0 1 1-16 10 10 0 0 1 19 3 6.5 6.5 0 0 1 0 13z" fill="none" stroke="#a9b3d9" stroke-width="2.2"/><line x1="6" y1="30" x2="34" y2="2" stroke="#e8452c" stroke-width="3" stroke-linecap="round"/></svg>
+        <div><b>No server. No internet needed.</b>Works in Airplane Mode.</div>
+      </div>
+    </div>
+
+    <div class="tabs" role="group" aria-label="Choose a journey">
+      <button id="tab-import" aria-pressed="true">1. Add a PDF</button>
+      <button id="tab-ask" aria-pressed="false">2. Ask a question</button>
+      <button id="play" class="play">▶ Play</button>
+    </div>
+  </div>
+</header>
+
+<section class="band" style="padding-top:0" aria-label="Flow diagram">
+  <div class="wrap stage">
+    <div class="map"><div class="fig" id="fig"><svg id="svg" role="img" aria-label="Flow of a PDF and a question through the app, all inside the iPhone"></svg></div></div>
+    <aside class="info" id="info" aria-live="polite"></aside>
+  </div>
+</section>
+
+<section class="band" style="background:#0e1940" aria-labelledby="try-h">
+  <div class="wrap">
+    <h2 id="try-h">Try the answer safety checks</h2>
+    <p class="lede" style="margin-top:0">This runs the same rules the app uses. Pick a PDF, ask a question, and see which pages are allowed as evidence.</p>
+    <div class="sim" style="margin-top:20px">
+      <div class="card">
+        <label for="pdf">Selected PDF</label>
+        <select id="pdf"></select>
+        <label for="q">Question</label>
+        <input id="q" autocomplete="off" value="What time does the shop open?">
+        <div class="presets" id="presets"></div>
+        <p class="note">Sample PDFs written for this demo.</p>
+      </div>
+      <div class="card" id="result" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band" aria-labelledby="arch-h">
+  <div class="wrap">
+    <h2 id="arch-h">How the code is organised: MVVM with a service layer</h2>
+    <p class="lede" style="margin-top:0">Each layer only calls the layer below it. Screens never touch the database or the AI model directly.</p>
+    <div class="layers" id="layers" style="margin-top:20px"></div>
+    <div class="rules">
+      <div><b>Only this PDF</b><p>Search and answers are filtered by the selected PDF's file name.</p></div>
+      <div><b>All key words on the page</b><p>A page about wall colour can never answer a question about the floor.</p></div>
+      <div><b>Every quote is real</b><p>Each quote must exist in the stored page text, or the answer is "The document does not say."</p></div>
+    </div>
+  </div>
+</section>
+
+<footer class="band" style="padding-top:0"><div class="wrap">Built with PDFKit, Apple Vision, SQLite FTS5 and Apple Foundation Models. Data lives in <code>Application Support/AIDocumentAssistantOffline/documents.sqlite3</code>.</div></footer>
+
+<script>
+{
+const C={cyan:'#4fc1c6',yellow:'#f7e463',red:'#e8452c',blue:'#3b4fd8',ink:'#eef1ff',mute:'#a9b3d9',panel:'#131d45',bg:'#0b1433',rule:'#2a376f'};
+const J={
+  import:{color:C.cyan,stations:[
+    {t:'Pick PDFs',s:'Files picker',what:'Tap + on the home screen and choose one or many PDFs from Files.',code:'Views/Home/HomeView.swift → HomeViewModel.importPDFs',ex:'You pick manual.pdf and scan.pdf together. If one fails, the other still finishes.'},
+    {t:'Read pages',split:['PDFKit','Vision OCR'],what:'Each page is read in turn. If it already has text, PDFKit copies it. If it is a photo or a scan, Apple Vision recognises the letters on the device.',code:'Services/Indexing/PDFIndexer.swift',ex:'Page 1 has text → PDFKit. Page 2 is a colour scan → OCR. Page numbers stay 1, 2, 3.'},
+    {t:'Save',s:'SQLite + index',what:'The text of every page is saved in a small database inside the app, with a full-text search index so later searches are instant.',code:'Services/Storage/LocalDocumentStore.swift',ex:'documents.sqlite3 now holds manual.pdf, its 12 pages and their words.'},
+    {t:'PDF card',s:'ready to ask',what:'The PDF shows up as a square card. It is still there after you close the app or restart the phone.',code:'Views/Home/DocumentCard.swift',ex:'"manual.pdf · 12 pages · Open PDF"'}
+  ]},
+  ask:{color:C.yellow,stations:[
+    {t:'Question',s:'one PDF only',what:'Open a PDF card and type a question. Everything from here on looks only at this one PDF.',code:'Views/Detail/DocumentDetailView.swift → DocumentDetailViewModel.ask',ex:'In shop-guide.pdf: "What time does the shop open?"'},
+    {t:'Find pages',s:'all key words',fail:'none → does not say',what:'Small words like "what", "the" and "is" are dropped. A page is only used if it contains every remaining key word. A summary request takes all pages instead.',code:'Utilities/TextRules.swift, LocalDocumentStore.search(requireAll:)',ex:'Key words: shop, open → page 1 matches. No page matches → "The document does not say."'},
+    {t:'Write answer',split:['Apple model','Extractive'],what:"If Apple Intelligence is ready, Apple's on-device model writes a short answer with quotes. Otherwise, or if the model fails, the extractive engine answers with the matching sentence itself.",code:'Services/AI/FoundationModelAnswerEngine.swift, ExtractiveAnswerEngine.swift',ex:'Apple model: "The shop opens at nine a.m." quoting page 1.'},
+    {t:'Check quotes',s:'vs stored page',fail:'fake → does not say',what:'Every quote is compared with the page text saved in the database. Made-up quotes are thrown away. If none are left, the answer becomes "The document does not say."',code:'Services/AI/AnswerValidator.swift, DocumentAssistant.swift',ex:'Model quotes "floor is made of oak" but the page never says it → rejected.'},
+    {t:'Show + save',s:'history',what:'The answer is shown with each quote, file name and PDF page number, then saved to history with the time.',code:'Views/Detail/AnswerCard.swift, LocalDocumentStore.saveChat',ex:'"The shop opens at nine a.m." — shop-guide.pdf, PDF page 1'}
+  ]}
+};
+let journey='import',active=0,timer=null;
+const svg=document.getElementById('svg'),fig=document.getElementById('fig'),info=document.getElementById('info');
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function pill(x,y,w,label,col,on){return `<rect x="${x-w/2}" y="${y-15}" width="${w}" height="30" rx="15" fill="${on?col:C.bg}" stroke="${col}" stroke-width="2"/><text x="${x}" y="${y+5}" text-anchor="middle" font-size="13" font-weight="600" fill="${on?C.bg:C.ink}" style="stroke:none">${esc(label)}</text>`}
+function draw(){
+  const W=fig.clientWidth,horiz=W>=620,st=J[journey].stations,col=J[journey].color,n=st.length;
+  const H=horiz?360:n*104+70;fig.style.height=H+'px';
+  let o=`<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${C.red}"/></marker></defs>`;
+  o+=`<rect x="6" y="6" width="${W-12}" height="${H-12}" rx="16" fill="none" stroke="${C.blue}" stroke-width="2" stroke-dasharray="6 6"/>`;
+  o+=`<text x="22" y="30" font-size="13" font-weight="600" fill="${C.mute}">Inside your iPhone</text>`;
+  const pts=[];
+  if(horiz){
+    const l=Math.min(90,W*.1),r=l,y=H/2+10,step=(W-l-r)/(n-1);
+    st.forEach((s,i)=>pts.push([l+i*step,y]));
+    o+=`<line x1="${pts[0][0]}" y1="${y}" x2="${pts[n-1][0]}" y2="${y}" stroke="${col}" stroke-width="8" stroke-linecap="round"/>`;
+    const pw=Math.min(118,step-14);
+    st.forEach((s,i)=>{
+      const [x]=pts[i],on=i===active;
+      o+=`<text x="${x}" y="${y-92}" text-anchor="middle" font-family="Red Hat Display" font-size="${W<760?14:16}" font-weight="700" fill="${on?col:C.ink}">${esc(s.t)}</text>`;
+      if(s.split){
+        o+=`<line x1="${x}" y1="${y-46}" x2="${x}" y2="${y+46}" stroke="${col}" stroke-width="3"/>`;
+        o+=pill(x,y-52,pw,s.split[0],col,on)+pill(x,y+52,pw,s.split[1],col,on);
+        o+=`<rect x="${x-11}" y="${y-11}" width="22" height="22" transform="rotate(45 ${x} ${y})" fill="${on?col:C.panel}" stroke="${col}" stroke-width="4"/>`;
+      }else{
+        o+=`<circle cx="${x}" cy="${y}" r="${on?16:13}" fill="${on?col:C.panel}" stroke="${col}" stroke-width="4"/>`;
+        o+=`<text x="${x}" y="${y+40}" text-anchor="middle" font-size="13" fill="${C.mute}">${esc(s.s)}</text>`;
+      }
+      if(s.fail){o+=`<line x1="${x}" y1="${y+50}" x2="${x}" y2="${y+86}" stroke="${C.red}" stroke-width="2" stroke-dasharray="4 4" marker-end="url(#ar)"/><text x="${x}" y="${y+108}" text-anchor="middle" font-size="13" font-weight="600" fill="${C.red}">${esc(s.fail)}</text>`}
+      o+=`<rect class="hit" data-i="${i}" x="${x-step/2}" y="14" width="${step}" height="${H-28}" fill="transparent" stroke="none"/>`;
+    });
+  }else{
+    const x=46,t=70;
+    st.forEach((s,i)=>pts.push([x,t+i*104]));
+    o+=`<line x1="${x}" y1="${pts[0][1]}" x2="${x}" y2="${pts[n-1][1]}" stroke="${col}" stroke-width="8" stroke-linecap="round"/>`;
+    st.forEach((s,i)=>{
+      const [,y]=pts[i],on=i===active,tx=x+32;
+      o+=s.split?`<rect x="${x-11}" y="${y-11}" width="22" height="22" transform="rotate(45 ${x} ${y})" fill="${on?col:C.panel}" stroke="${col}" stroke-width="4"/>`:`<circle cx="${x}" cy="${y}" r="${on?16:13}" fill="${on?col:C.panel}" stroke="${col}" stroke-width="4"/>`;
+      o+=`<text x="${tx}" y="${y-6}" font-family="Red Hat Display" font-size="16" font-weight="700" fill="${on?col:C.ink}">${esc(s.t)}</text>`;
+      if(s.split){const pw=Math.min(112,(W-tx-24)/2);o+=pill(tx+pw/2,y+24,pw,s.split[0],col,on)+pill(tx+pw*1.5+8,y+24,pw,s.split[1],col,on)}
+      else o+=`<text x="${tx}" y="${y+16}" font-size="13" fill="${C.mute}">${esc(s.s)}</text>`;
+      if(s.fail)o+=`<text x="${tx}" y="${y+36}" font-size="13" font-weight="600" fill="${C.red}">${esc(s.fail)}</text>`;
+      o+=`<rect class="hit" data-i="${i}" x="10" y="${y-46}" width="${W-20}" height="100" fill="transparent" stroke="none"/>`;
+    });
+  }
+  const [tx,ty]=pts[active];
+  o+=`<circle cx="${tx}" cy="${ty}" r="6" fill="${C.bg}"/>`;
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  svg.innerHTML=o;
+}
+function panel(){
+  const s=J[journey].stations[active];
+  info.className='info'+(journey==='ask'?' ask':'');
+  info.innerHTML=`<div class="step">Step ${active+1} of ${J[journey].stations.length} · ${journey==='import'?'Add a PDF':'Ask a question'}</div><h3>${esc(s.t)}</h3><p>${esc(s.what)}</p><dl><dt>Example</dt><dd class="ex">${esc(s.ex)}</dd><dt>Where in the code</dt><dd><code>${esc(s.code)}</code></dd></dl>`;
+}
+function render(){draw();panel()}
+function stop(){clearInterval(timer);timer=null;document.getElementById('play').textContent='▶ Play'}
+function setJourney(j){journey=j;active=0;stop();document.getElementById('tab-import').setAttribute('aria-pressed',j==='import');document.getElementById('tab-ask').setAttribute('aria-pressed',j==='ask');render()}
+document.getElementById('tab-import').addEventListener('click',()=>setJourney('import'));
+document.getElementById('tab-ask').addEventListener('click',()=>setJourney('ask'));
+document.getElementById('play').addEventListener('click',()=>{
+  if(timer){stop();return}
+  active=0;render();document.getElementById('play').textContent='■ Stop';
+  timer=setInterval(()=>{
+    if(active<J[journey].stations.length-1){active++;render()}
+    else if(journey==='import'){journey='ask';active=0;document.getElementById('tab-import').setAttribute('aria-pressed',false);document.getElementById('tab-ask').setAttribute('aria-pressed',true);render()}
+    else stop();
+  },reduce?2600:1800);
+});
+svg.addEventListener('click',e=>{const h=e.target.closest('.hit');if(h){stop();active=+h.dataset.i;render()}});
+document.addEventListener('keydown',e=>{if(e.target.matches('input,select'))return;const n=J[journey].stations.length;if(e.key==='ArrowRight'&&active<n-1){active++;render()}if(e.key==='ArrowLeft'&&active>0){active--;render()}});
+const ro=new ResizeObserver(draw);ro.observe(fig);
+
+/* ---- safety-check simulator: same rules as TextRules.swift ---- */
+const IGN=new Set('a an and are about as at be by can could color colors colour colours describe did do does explain for from give has have how i in is it its me of on or please s say says tell that the there this time to was were what whats when where which who why will with would you'.split(' '));
+const PDFS={
+  'shop-guide.pdf':['The shop opens at nine a.m. and closes at six p.m. Parking is free after five.','The walls are painted red and blue. The counter is made of oak.','Returns are accepted within 30 days with a receipt. Gift cards cannot be refunded.'],
+  'warehouse.pdf':['The floor is gray concrete. Forklifts must stay in the yellow lanes.','Safety shoes are required in every aisle. The loading dock opens at seven a.m.']
+};
+const PRE=['What time does the shop open?','What color is the floor?','Can gift cards be refunded?','What are the walls painted?','Summarize this PDF'];
+const tok=t=>t.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+const norm=t=>t.replace(/\s+/g,' ').toLowerCase();
+const sentences=t=>t.split(/(?<=[.!?])\s+(?=[A-Z])/).map(s=>s.trim()).filter(Boolean);
+const pdfSel=document.getElementById('pdf'),qIn=document.getElementById('q'),out=document.getElementById('result');
+pdfSel.innerHTML=Object.keys(PDFS).map(k=>`<option>${esc(k)}</option>`).join('');
+document.getElementById('presets').innerHTML=PRE.map((p,i)=>`<button type="button" data-p="${i}">${esc(p)}</button>`).join('');
+document.getElementById('presets').addEventListener('click',e=>{const b=e.target.closest('button');if(b){qIn.value=PRE[+b.dataset.p];run()}});
+function run(){
+  const name=pdfSel.value,pages=PDFS[name],q=qIn.value.trim();
+  if(!q){out.innerHTML='<p class="note">Type a question to see the checks.</p>';return}
+  const words=[...new Set(tok(q))],keys=words.filter(w=>!IGN.has(w));
+  const summary=/summar|overview|key points|main points|brief|tl;?dr/i.test(q);
+  let h=`<h3>1. Key words</h3><div class="row">${words.map(w=>`<span class="chip ${IGN.has(w)?'drop':'key'}">${esc(w)}</span>`).join('')}</div>`;
+  const res=pages.map((t,i)=>{const pw=tok(t),miss=keys.filter(k=>!pw.some(w=>w.startsWith(k)));return{n:i+1,t,ok:summary||(keys.length>0&&miss.length===0),miss}});
+  h+=`<h3>2. Pages allowed as evidence${summary?' (summary: every page)':''}</h3><div class="pages">${res.map(r=>`<div class="pg ${r.ok?'hit-yes':'hit-no'}"><span class="n">Page ${r.n}</span><div>${esc(r.t)}${!r.ok?`<small>${keys.length?'missing: '+esc(r.miss.join(', ')):'no key words in the question'}</small>`:''}</div></div>`).join('')}</div>`;
+  let ans=null;
+  if(summary){ans={a:res.map(r=>`Page ${r.n}: ${sentences(r.t)[0]}`).join(' '),c:res.map(r=>({n:r.n,q:sentences(r.t)[0]}))}}
+  else{const hits=[];res.filter(r=>r.ok).forEach(r=>sentences(r.t).forEach(s=>{if(keys.every(k=>norm(s).includes(k)))hits.push({n:r.n,q:s})}));if(hits.length)ans={a:hits.slice(0,2).map(x=>x.q).join(' '),c:hits.slice(0,2)}}
+  h+=`<h3>3. Checked answer</h3>`;
+  h+=ans?`<div class="answer"><div>${esc(ans.a)}</div>${ans.c.map(c=>`<div class="cite">“${esc(c.q)}” — ${esc(name)}, PDF page ${c.n} ✓ found in stored text</div>`).join('')}</div>`
+        :`<div class="answer no"><div><b>The document does not say.</b></div><div class="cite">No page of ${esc(name)} contains every key word, so nothing can be quoted.</div></div>`;
+  h+=`<p class="note">This demo answers like the offline extractive engine. On an Apple Intelligence iPhone, Apple's model writes the wording, and the same three checks still decide what is allowed.</p>`;
+  out.innerHTML=h;
+}
+pdfSel.addEventListener('change',run);qIn.addEventListener('input',run);
+
+/* ---- architecture layers ---- */
+const L=[
+  {t:'Views',p:'SwiftUI screens. Only draw the UI and forward taps.',f:['Home/HomeView','Home/DocumentCard','Home/ModelStatusCard','Detail/DocumentDetailView','Detail/AnswerCard','Readiness/OfflineReadinessView','Shared/HistorySheet']},
+  {t:'ViewModels',p:'Hold screen state (loading, results, errors) and run actions.',f:['HomeViewModel','DocumentDetailViewModel']},
+  {t:'DocumentAssistant',p:'One front door for all work: index, search, ask, history.',f:['Services/DocumentAssistant']},
+  {t:'Services',p:'Do the real work, with no UI code.',f:['Indexing/PDFIndexer','Storage/LocalDocumentStore','AI/FoundationModelAnswerEngine','AI/ExtractiveAnswerEngine','AI/AnswerValidator','AI/OnDeviceModelStatus']},
+  {t:'Apple frameworks on the iPhone',p:'Built into iOS. No downloads, no servers.',f:['PDFKit','Vision','SQLite3 + FTS5','FoundationModels']}
+];
+document.getElementById('layers').innerHTML=L.map((l,i)=>`${i?'<div class="down" aria-hidden="true">calls ↓</div>':''}<div class="layer"><div><h3>${esc(l.t)}</h3><p>${esc(l.p)}</p></div><div class="files">${l.f.map(f=>`<span>${esc(f)}</span>`).join('')}</div></div>`).join('');
+
+render();run();
+}
+</script>
+</body>
+</html>

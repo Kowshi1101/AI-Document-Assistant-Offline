@@ -1,0 +1,77 @@
+# How AI Document Assistant Offline works
+
+Everything below runs on the iPhone. There is no server, and nothing is sent over the network.
+
+## Flow diagram
+
+```mermaid
+flowchart TD
+    subgraph IMPORT["1 · Add a PDF"]
+        A[Tap + and pick PDFs<br/>Files picker] --> B{Does the page<br/>have a text layer?}
+        B -- yes --> C[PDFKit reads the text]
+        B -- no, it's a scan --> D[Apple Vision OCR<br/>reads the image]
+        C --> E[(SQLite on the iPhone<br/>documents · pages · FTS5 index)]
+        D --> E
+        E --> F[PDF appears as a square card]
+    end
+
+    subgraph ASK["2 · Ask a question about one PDF"]
+        G[Open a PDF card<br/>type a question] --> H{Summary request?}
+        H -- yes --> I[Take every page<br/>of this PDF]
+        H -- no --> J[Search this PDF for pages that<br/>contain ALL the key words]
+        J -- no pages --> N
+        I --> K{Apple Intelligence<br/>ready?}
+        J --> K
+        K -- yes --> L[Apple on-device model<br/>writes answer + quotes]
+        K -- no, or it fails --> M[Extractive engine<br/>quotes matching sentences]
+        L --> V{Is every quote really<br/>on that stored page?}
+        M --> V
+        V -- no quote survives --> N["The document does not say."]
+        V -- yes --> O[Answer + citations<br/>file name · PDF page]
+        N --> P[(Save to history<br/>question · answer · citations · PDF · time)]
+        O --> P
+    end
+
+    E -. same database .- J
+```
+
+## Folder structure (MVVM + service layer)
+
+```text
+AIDocumentAssistantOffline/
+├── App/                         App entry point and app-wide state
+│   ├── AIDocumentAssistantOfflineApp.swift   builds AppState + HomeViewModel
+│   └── AppState.swift                 model status, network status, readiness
+├── Models/                      Plain data types, no logic
+│   ├── Document.swift                 DocumentSummary, PDFPagePayload, PageMatch
+│   ├── Answer.swift                   Citation, GroundedAnswer, ChatResponse
+│   └── ChatHistoryItem.swift
+├── Views/                       SwiftUI screens and components (UI only)
+│   ├── Home/                          HomeView, DocumentCard, ModelStatusCard
+│   ├── Detail/                        DocumentDetailView, AnswerCard
+│   ├── Readiness/                     OfflineReadinessView
+│   └── Shared/                        HistorySheet
+├── ViewModels/                  Screen state and actions (@Observable)
+│   ├── HomeViewModel.swift            load PDFs, import + index, history
+│   └── DocumentDetailViewModel.swift  search, ask, history for one PDF
+├── Services/                    The work: no UI code here
+│   ├── DocumentAssistant.swift        the one entry point the view models call
+│   ├── Indexing/PDFIndexer.swift      PDFKit + Vision OCR
+│   ├── Storage/LocalDocumentStore.swift  SQLite + FTS5 (Application Support)
+│   └── AI/
+│       ├── AnswerGenerating.swift        protocol every answer engine follows
+│       ├── FoundationModelAnswerEngine.swift  Apple on-device model
+│       ├── ExtractiveAnswerEngine.swift  model-free fallback
+│       ├── AnswerValidator.swift         checks every quote against stored text
+│       └── OnDeviceModelStatus.swift     is Apple Intelligence ready?
+├── Utilities/TextRules.swift    key words, excerpts, sentence splitting
+└── Resources/Assets.xcassets
+```
+
+**Dependency rule:** Views → ViewModels → `DocumentAssistant` → (Indexer, Store, Answer engines). Arrows only point down. Views never touch SQLite or the model directly, and services never import SwiftUI.
+
+## The three safety rules for answers
+
+1. **Only this PDF.** Search and answers are filtered by the selected PDF's filename.
+2. **All key words must be on the page.** "What color is the floor?" needs a page containing *floor*. A page about wall color is never used.
+3. **Every quote must exist in the stored page text.** If no quote survives, the answer is exactly `The document does not say.`
