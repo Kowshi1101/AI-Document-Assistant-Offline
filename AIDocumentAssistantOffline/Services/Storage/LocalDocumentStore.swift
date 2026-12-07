@@ -239,6 +239,24 @@ actor LocalDocumentStore {
         }
     }
 
+    /// Every page's text without excerpts: a cheaper read for whole-PDF scans.
+    func allPages(filename: String) throws -> [PageMatch] {
+        try rows("""
+            SELECT pages.id, documents.filename, pages.page_number, pages.text
+            FROM pages JOIN documents ON documents.id = pages.document_id
+            WHERE documents.filename = ? AND pages.text <> ''
+            ORDER BY pages.page_number
+            """, [.text(filename)]) { statement in
+            PageMatch(
+                pageID: sqlite3_column_int64(statement, 0),
+                filename: Self.string(statement, 1),
+                pageNumber: Int(sqlite3_column_int64(statement, 2)),
+                excerpt: "",
+                text: Self.string(statement, 3)
+            )
+        }
+    }
+
     /// Every page with text, in page order (used for summaries).
     func pagesForDocument(filename: String) throws -> [PageMatch] {
         try rows("""

@@ -360,6 +360,84 @@ struct ResultTableTests {
     }
 }
 
+struct TableEdgeCaseTests {
+    private func assistant() async throws -> DocumentAssistant {
+        DocumentAssistant(store: try await resultsStore(temporaryDirectory()), modelStatus: { .available })
+    }
+
+    @Test func sixDigitValuesAreCountedNotLookedUp() async throws {
+        let rank = try await assistant().ask("how many have rank 100001", documentFilename: "results.pdf")
+        #expect(rank.answer.answer.hasPrefix("In this PDF, 1 entry has a rank of 100001."))
+        let who = try await assistant().ask("who has rank 422", documentFilename: "results.pdf")
+        #expect(who.answer.answer == "In this PDF, 1 entry has a rank of 422. Their roll numbers: 90000000006. An example row is quoted below.")
+    }
+
+    @Test func rangesTopNAndAverages() async throws {
+        let a = try await assistant()
+        let above = try await a.ask("how many scored above 300", documentFilename: "results.pdf")
+        #expect(above.answer.answer.hasPrefix("In this PDF, 3 entries have a total score above 300."))
+        let between = try await a.ask("list roll numbers with score between 250 and 331", documentFilename: "results.pdf")
+        #expect(between.answer.answer.contains("3 entries have a total score between 250 and 331. Their roll numbers: 90000000001, 90000000004, 90000000007."))
+        let top = try await a.ask("top 3 scores", documentFilename: "results.pdf")
+        #expect(top.answer.answer == "Top 3 by total score: 1. total score 422 — roll number 90000000002; 2. total score 422 — roll number 90000000005; 3. total score 331 — roll number 90000000001.")
+        #expect(top.answer.citations.count == 3)
+        let highest = try await a.ask("who got the highest score?", documentFilename: "results.pdf")
+        #expect(highest.answer.answer == "The best total score in this PDF is 422, for roll number 90000000002.")
+        let bestRank = try await a.ask("who has the highest rank", documentFilename: "results.pdf")
+        #expect(bestRank.answer.answer == "The best rank in this PDF is 422, for roll number 90000000006.")
+        let average = try await a.ask("what is the average score", documentFilename: "results.pdf")
+        #expect(average.answer.answer.hasPrefix("The average total score is 307.5 across 6 entries"))
+        #expect(average.answer.answer.hasSuffix("It ranges from 120 (roll number 90000000006) to 422 (roll number 90000000002)."))
+        #expect(average.engine == .table)
+    }
+
+    @Test func pagesWithoutAHeaderUseTheFirstPagesColumns() async throws {
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "list.pdf", pages: [
+            page(1, "MERIT LIST S.No. Roll Number Total Score Rank 1 70000001 500 1 2 70000002 450 2 3 70000003 400 3"),
+            page(2, "4 70000004 77 9 5 70000005 77 10 6 70000006 ABSENT ABSENT"),
+        ])
+        let assistant = DocumentAssistant(store: store, modelStatus: { .available })
+        let lookup = try await assistant.ask("score of 70000005", documentFilename: "list.pdf")
+        #expect(lookup.answer.answer == "For roll number 70000005, the total score is 77.")
+        #expect(lookup.answer.citations.first?.pageNumber == 2)
+        let count = try await assistant.ask("how many got 77 score", documentFilename: "list.pdf")
+        #expect(count.answer.answer.hasPrefix("In this PDF, 2 entries have a total score of 77."))
+        let summary = try await assistant.ask("summarize this pdf", documentFilename: "list.pdf")
+        #expect(summary.answer.answer.contains("table of 6 entries on 2 pages"))
+    }
+
+    @Test func multiWordNamesStayInOneCell() async throws {
+        let table = try #require(ResultTable.parse("S.No. Name Roll Number Marks 1 Rahul Kumar 70000001 450 2 Priya 70000002 380 3 Anil Kumar Singh 70000003 ABSENT 4 Meena R 70000004 299 Page 1 of 1"))
+        #expect(table.columns == [.serial, .name, .roll, .score])
+        #expect(table.rows.map { $0[1] } == ["Rahul Kumar", "Priya", "Anil Kumar Singh", "Meena R"])
+        #expect(table.rows[3] == ["4", "Meena R", "70000004", "299"])
+        #expect(table.footer == "Page 1 of 1")
+
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "names.pdf", pages: [page(1, "S.No. Name Roll Number Marks 1 Rahul Kumar 70000001 450 2 Priya 70000002 380 3 Anil Kumar Singh 70000003 ABSENT 4 Meena R 70000004 299")])
+        let assistant = DocumentAssistant(store: store, modelStatus: { .available })
+        #expect(try await assistant.ask("name of 70000003", documentFilename: "names.pdf").answer.answer == "For roll number 70000003, the name is Anil Kumar Singh.")
+        #expect(try await assistant.ask("marks of 70000003", documentFilename: "names.pdf").answer.answer == "For roll number 70000003, the score is ABSENT.")
+    }
+
+    @Test func repeatedRollNumbersReturnEveryRow() async throws {
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "dup.pdf", pages: [page(1, "S.No. Roll Number Score 1 70000001 450 2 70000002 380 3 70000001 410")])
+        let assistant = DocumentAssistant(store: store, modelStatus: { .available })
+        let response = try await assistant.ask("score of 70000001", documentFilename: "dup.pdf")
+        #expect(response.answer.answer == "70000001 appears in 2 rows. 1. For roll number 70000001, the score is 450. 2. For roll number 70000001, the score is 410.")
+        #expect(response.answer.citations.count == 2)
+    }
+
+    @Test func ordinaryPDFsIgnoreTableWords() async throws {
+        let store = try await seededStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("What is the highest price?", documentFilename: "text.pdf")
+        #expect(response.engine != .table)
+    }
+}
+
 /// Generates real PDFs on the device and runs them through PDFKit and Vision.
 struct PDFIndexingTests {
     private enum Kind { case text, scanned, scannedWithPageNumber }
