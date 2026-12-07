@@ -6,7 +6,11 @@ nonisolated struct DocumentSummary: Identifiable, Hashable, Sendable {
     let filename: String
     let pageCount: Int
     let indexedPageCount: Int
+    /// Pages saved so far; less than `pageCount` when an import was interrupted.
+    var storedPageCount: Int = 0
     let createdAt: String
+
+    var isComplete: Bool { storedPageCount >= pageCount }
 }
 
 /// One page extracted from a PDF by PDFKit or Apple Vision OCR.

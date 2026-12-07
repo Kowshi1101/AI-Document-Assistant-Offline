@@ -337,7 +337,7 @@ struct ResultTableTests {
 
 /// Generates real PDFs on the device and runs them through PDFKit and Vision.
 struct PDFIndexingTests {
-    private enum Kind { case text, scanned }
+    private enum Kind { case text, scanned, scannedWithPageNumber }
 
     private func makePDF(_ pages: [(Kind, String)]) throws -> URL {
         let bounds = CGRect(x: 0, y: 0, width: 612, height: 792)
@@ -349,7 +349,7 @@ struct PDFIndexingTests {
                 switch kind {
                 case .text:
                     (text as NSString).draw(in: bounds.insetBy(dx: 40, dy: 60), withAttributes: attributes)
-                case .scanned:
+                case .scanned, .scannedWithPageNumber:
                     // A color raster image with no text layer, like a phone scan.
                     let image = UIGraphicsImageRenderer(size: bounds.size).image { _ in
                         UIColor(red: 1, green: 0.96, blue: 0.85, alpha: 1).setFill()
@@ -359,6 +359,10 @@ struct PDFIndexingTests {
                         ])
                     }
                     image.draw(in: bounds)
+                    if kind == .scannedWithPageNumber {
+                        // A real text layer holding only the page number.
+                        ("p. 7" as NSString).draw(at: CGPoint(x: 290, y: 760), withAttributes: [.font: UIFont.systemFont(ofSize: 9)])
+                    }
                 }
             }
         }
@@ -380,6 +384,80 @@ struct PDFIndexingTests {
         try await store.replaceDocument(filename: "mixed.pdf", pages: pages)
         #expect(try await store.search("invoice total", filename: "mixed.pdf").first?.pageNumber == 2)
         #expect(try await store.search("bridge", filename: "mixed.pdf").first?.pageNumber == 3)
+    }
+
+    @Test func mostlyScannedPageWithATinyTextLayerIsReadWithOCR() throws {
+        let url = try makePDF([(.scannedWithPageNumber, "Delivery address is Gandhi Road Chennai")])
+        let pages = try PDFIndexer.pages(from: url)
+        #expect(pages.first?.source == "vision")
+        #expect(pages.first?.text.lowercased().contains("gandhi") == true)
+    }
+
+    @Test func batchedImportSavesAsItGoes() async throws {
+        let url = try makePDF([(.text, "First page about apples."), (.text, "Second page about bananas."), (.text, "Third page about cherries.")])
+        let assistant = DocumentAssistant(store: try LocalDocumentStore(directory: temporaryDirectory()))
+        let target = try await HomeViewModel.read(url, into: assistant, batchSize: 2) { _, _ in }
+        #expect(target.filename == "generated.pdf")
+        let document = try #require(try await assistant.documents().first)
+        #expect(document.pageCount == 3 && document.storedPageCount == 3 && document.isComplete)
+        #expect(try await assistant.search("cherries", documentFilename: "generated.pdf").first?.pageNumber == 3)
+    }
+}
+
+struct ImportEdgeCaseTests {
+    @Test func cleansLineEndHyphensOnly() {
+        #expect(PDFIndexer.cleaned("the informa-\ntion desk") == "the information desk")
+        #expect(PDFIndexer.cleaned("PRE-TEST 2026") == "PRE-TEST 2026")
+        #expect(PDFIndexer.cleaned("well-\nKnown") == "well-\nKnown")
+    }
+
+    @Test func detectsGarbledTextLayers() {
+        #expect(PDFIndexer.looksGarbled(String(repeating: "\u{E011}\u{E02A}\u{FFFD} ", count: 20)))
+        #expect(PDFIndexer.looksGarbled(String(repeating: "#$%&*@!~^ ", count: 10)))
+        #expect(!PDFIndexer.looksGarbled("The shop opens at nine a.m. and closes at six p.m. every day."))
+        #expect(!PDFIndexer.looksGarbled("1 AP26000001 90000000001 331 88900 2 AP26000002 90000000002 328 90900"))
+    }
+
+    @Test func sameNameDifferentPDFIsKeptBesideTheFirst() async throws {
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        let first = try await store.beginDocument(filename: "report.pdf", pageCount: 1, fingerprint: "aaa")
+        try await store.appendPages([page(1, "Old report about trains.")], to: first)
+        try await store.saveChat(question: "trains?", answer: .doesNotSay, documentFilename: "report.pdf")
+
+        let other = try await store.beginDocument(filename: "report.pdf", pageCount: 1, fingerprint: "bbb")
+        #expect(other.filename == "report (2).pdf" && !other.replacedExisting)
+        try await store.appendPages([page(1, "New report about ships.")], to: other)
+
+        let again = try await store.beginDocument(filename: "report.pdf", pageCount: 1, fingerprint: "aaa")
+        #expect(again.filename == "report.pdf" && again.replacedExisting)
+        try await store.appendPages([page(1, "Old report about trains.")], to: again)
+
+        #expect(Set(try await store.listDocuments().map(\.filename)) == ["report.pdf", "report (2).pdf"])
+        #expect(try await store.chatHistory(documentFilename: "report.pdf").count == 1)
+        #expect(try await store.search("ships", filename: "report.pdf").isEmpty)
+    }
+
+    @Test func interruptedImportIsMarkedIncomplete() async throws {
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        let target = try await store.beginDocument(filename: "big.pdf", pageCount: 3, fingerprint: "ccc")
+        try await store.appendPages([page(1, "Page one."), page(2, "Page two.")], to: target)
+        let document = try #require(try await store.listDocuments().first)
+        #expect(!document.isComplete && document.storedPageCount == 2)
+    }
+
+    @Test func deletingAPDFRemovesPagesSearchAndHistoryOnly() async throws {
+        let directory = temporaryDirectory()
+        let store = try await seededStore(directory)
+        try await store.saveChat(question: "When?", answer: .doesNotSay, documentFilename: "text.pdf")
+        try await store.saveChat(question: "Floor?", answer: .doesNotSay, documentFilename: "scan.pdf")
+        try await store.deleteDocument(filename: "text.pdf")
+
+        #expect(try await store.listDocuments().map(\.filename) == ["scan.pdf"])
+        #expect(try await store.search("shop").isEmpty)
+        #expect(try await store.chatHistory(documentFilename: "text.pdf").isEmpty)
+        #expect(try await store.chatHistory(documentFilename: "scan.pdf").count == 1)
+        // Still deleted after reopening the database.
+        #expect(try await LocalDocumentStore(directory: directory).listDocuments().map(\.filename) == ["scan.pdf"])
     }
 }
 

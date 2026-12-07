@@ -1,29 +1,76 @@
+import CryptoKit
 import PDFKit
 import UIKit
 import Vision
 
 /// Extracts text page by page, entirely on the device: PDFKit for pages with
-/// a text layer, Apple Vision OCR for image-only (including color scanned) pages.
+/// a text layer, Apple Vision OCR for image-only (including color scanned)
+/// pages, for pages whose text layer holds only a few words (a scan with a
+/// page number on top), and for pages whose text layer is unreadable.
 nonisolated enum PDFIndexer {
-    static func pages(from url: URL, progress: (@Sendable (Int, Int) -> Void)? = nil) throws -> [PDFPagePayload] {
+    /// A text layer shorter than this is treated as "mostly scanned".
+    static let shortTextLimit = 40
+
+    static func open(_ url: URL) throws -> PDFDocument {
         guard let document = PDFDocument(url: url) else { throw IndexingError.cannotOpen }
         if document.isLocked { throw IndexingError.locked }
         guard document.pageCount > 0 else { throw IndexingError.emptyDocument }
+        return document
+    }
 
+    /// All pages at once (used by tests and small imports).
+    static func pages(from url: URL, progress: (@Sendable (Int, Int) -> Void)? = nil) throws -> [PDFPagePayload] {
+        let document = try open(url)
         var pages: [PDFPagePayload] = []
         for index in 0..<document.pageCount {
             try Task.checkCancellation()
             progress?(index + 1, document.pageCount)
-            guard let page = document.page(at: index) else { continue }
-            let selectableText = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if !selectableText.isEmpty {
-                pages.append(PDFPagePayload(pageNumber: index + 1, text: selectableText, source: "selectable"))
-            } else {
-                let text = try autoreleasepool { try ocr(page: page) }.trimmingCharacters(in: .whitespacesAndNewlines)
-                pages.append(PDFPagePayload(pageNumber: index + 1, text: text, source: "vision"))
-            }
+            if let page = try page(at: index, of: document) { pages.append(page) }
         }
         return pages
+    }
+
+    /// One page's text, choosing between the text layer and OCR.
+    static func page(at index: Int, of document: PDFDocument) throws -> PDFPagePayload? {
+        guard let page = document.page(at: index) else { return nil }
+        let number = index + 1
+        let layerText = cleaned(page.string ?? "")
+        if layerText.isEmpty {
+            let text = try autoreleasepool { try ocr(page: page) }.trimmingCharacters(in: .whitespacesAndNewlines)
+            return PDFPagePayload(pageNumber: number, text: text, source: "vision")
+        }
+        let garbled = looksGarbled(layerText)
+        guard garbled || layerText.count < shortTextLimit else {
+            return PDFPagePayload(pageNumber: number, text: layerText, source: "selectable")
+        }
+        let ocrText = ((try? autoreleasepool { try ocr(page: page) }) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !ocrText.isEmpty && (garbled || ocrText.count > layerText.count) {
+            return PDFPagePayload(pageNumber: number, text: ocrText, source: "vision")
+        }
+        return PDFPagePayload(pageNumber: number, text: layerText, source: "selectable")
+    }
+
+    /// Joins words split by a hyphen at the end of a line ("informa-\ntion").
+    static func cleaned(_ text: String) -> String {
+        text.replacingOccurrences(of: #"(\p{L})-[ \t]*\r?\n[ \t]*(\p{Ll})"#, with: "$1$2", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// True for text layers made of replacement characters, private-use glyph
+    /// codes or other symbols instead of words (fonts without a text mapping).
+    static func looksGarbled(_ text: String) -> Bool {
+        let scalars = text.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }
+        guard scalars.count >= 20 else { return false }
+        let broken = scalars.filter { $0 == "\u{FFFD}" || (0xE000...0xF8FF).contains($0.value) || CharacterSet.controlCharacters.contains($0) }.count
+        let readable = scalars.filter { CharacterSet.alphanumerics.contains($0) }.count
+        return Double(broken) / Double(scalars.count) > 0.1 || Double(readable) / Double(scalars.count) < 0.3
+    }
+
+    /// SHA-256 of the file, used to tell "the same PDF again" from "a different
+    /// PDF with the same name".
+    static func fingerprint(of url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Languages Apple Vision can recognize on this device without a download.

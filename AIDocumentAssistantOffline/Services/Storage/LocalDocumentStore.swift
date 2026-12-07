@@ -68,6 +68,9 @@ actor LocalDocumentStore {
             );
             CREATE INDEX IF NOT EXISTS chat_history_document ON chat_history(document_filename);
             """)
+        // Columns added after the first release.
+        try addColumnIfMissing(db, table: "documents", column: "fingerprint", type: "TEXT")
+        try addColumnIfMissing(db, table: "chat_history", column: "export_json", type: "TEXT")
         do {
             try execute(db, """
                 CREATE VIRTUAL TABLE IF NOT EXISTS page_search USING fts5(
@@ -83,7 +86,124 @@ actor LocalDocumentStore {
         }
     }
 
+    private static func addColumnIfMissing(_ db: OpaquePointer, table: String, column: String, type: String) throws {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(\(table))", -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw StoreError.sqlite(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if string(statement, 1) == column { return }
+        }
+        try execute(db, "ALTER TABLE \(table) ADD COLUMN \(column) \(type)")
+    }
+
     // MARK: - Documents
+
+    /// Where an import's pages go. `filename` may differ from the picked file's
+    /// name when a different PDF with that name is already stored.
+    struct ImportTarget: Sendable, Hashable {
+        let documentID: Int64
+        let filename: String
+        let replacedExisting: Bool
+    }
+
+    /// Starts an import. The same file imported again (same fingerprint)
+    /// replaces its earlier copy and keeps its history; a different PDF with
+    /// the same filename is stored next to it as "name (2).pdf".
+    func beginDocument(filename: String, pageCount: Int, fingerprint: String?) throws -> ImportTarget {
+        let cleanName = (filename as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty else { throw StoreError.invalid("The PDF filename is empty.") }
+        guard pageCount > 0 else { throw StoreError.invalid("The PDF contains no pages.") }
+
+        var target: ImportTarget?
+        try transaction {
+            var name = cleanName
+            var replaced = false
+            let sameFile = try fingerprint.flatMap {
+                try rows("SELECT id, filename FROM documents WHERE fingerprint = ? ORDER BY id LIMIT 1", [.text($0)]) {
+                    (sqlite3_column_int64($0, 0), Self.string($0, 1))
+                }.first
+            }
+            if let sameFile {
+                name = sameFile.1
+                try removeDocument(id: sameFile.0)
+                replaced = true
+            } else if let existing = try rows("SELECT id, fingerprint FROM documents WHERE filename = ?", [.text(cleanName)], map: {
+                (sqlite3_column_int64($0, 0), sqlite3_column_type($0, 1) == SQLITE_NULL ? nil : Self.string($0, 1))
+            }).first {
+                if fingerprint == nil || existing.1 == nil {
+                    // Unknown content (older imports, tests): keep the old
+                    // replace-by-filename behavior.
+                    try removeDocument(id: existing.0)
+                    replaced = true
+                } else {
+                    name = try uniqueFilename(for: cleanName)
+                }
+            }
+            try run(
+                "INSERT INTO documents(filename, page_count, created_at, fingerprint) VALUES (?, ?, ?, ?)",
+                [.text(name), .int(Int64(pageCount)), .text(Self.timestamp()), fingerprint.map(Binding.text) ?? .null]
+            )
+            target = ImportTarget(documentID: sqlite3_last_insert_rowid(db), filename: name, replacedExisting: replaced)
+        }
+        guard let target else { throw StoreError.sqlite("The PDF was not saved.") }
+        return target
+    }
+
+    /// Saves one batch of an import's pages, so a long import keeps the pages
+    /// read so far even if the app is closed part-way.
+    func appendPages(_ pages: [PDFPagePayload], to target: ImportTarget) throws {
+        let cleanPages = try pages.map { page -> PDFPagePayload in
+            guard page.pageNumber >= 1 else { throw StoreError.invalid("PDF page numbers must be 1-based.") }
+            return PDFPagePayload(pageNumber: page.pageNumber, text: TextRules.collapseWhitespace(page.text), source: page.source)
+        }
+        try transaction {
+            for page in cleanPages {
+                try run(
+                    "INSERT OR REPLACE INTO pages(document_id, page_number, text, source) VALUES (?, ?, ?, ?)",
+                    [.int(target.documentID), .int(Int64(page.pageNumber)), .text(page.text), .text(page.source)]
+                )
+                let pageID = sqlite3_last_insert_rowid(db)
+                if isFullTextSearchAvailable && !page.text.isEmpty {
+                    try run(
+                        "INSERT INTO page_search(page_id, filename, page_number, text) VALUES (?, ?, ?, ?)",
+                        [.int(pageID), .text(target.filename), .int(Int64(page.pageNumber)), .text(page.text)]
+                    )
+                }
+            }
+        }
+    }
+
+    /// Deletes a PDF, its pages, its search index and its question history,
+    /// then compacts the database file to give the space back.
+    func deleteDocument(filename: String) throws {
+        try transaction {
+            if let id = try queryInt("SELECT id FROM documents WHERE filename = ?", [.text(filename)]) {
+                try removeDocument(id: id)
+            }
+            try run("DELETE FROM chat_history WHERE document_filename = ?", [.text(filename)])
+        }
+        try Self.execute(try connection(), "VACUUM")
+    }
+
+    private func removeDocument(id: Int64) throws {
+        if isFullTextSearchAvailable {
+            try run("DELETE FROM page_search WHERE page_id IN (SELECT id FROM pages WHERE document_id = ?)", [.int(id)])
+        }
+        try run("DELETE FROM pages WHERE document_id = ?", [.int(id)])
+        try run("DELETE FROM documents WHERE id = ?", [.int(id)])
+    }
+
+    private func uniqueFilename(for filename: String) throws -> String {
+        let base = (filename as NSString).deletingPathExtension
+        let ext = (filename as NSString).pathExtension
+        for number in 2... {
+            let candidate = ext.isEmpty ? "\(base) (\(number))" : "\(base) (\(number)).\(ext)"
+            if try queryInt("SELECT id FROM documents WHERE filename = ?", [.text(candidate)]) == nil { return candidate }
+        }
+        return filename
+    }
 
     /// Stores a PDF's pages, replacing an earlier import with the same filename.
     /// Question history is kept.
@@ -92,38 +212,9 @@ actor LocalDocumentStore {
         let cleanName = (filename as NSString).lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanName.isEmpty else { throw StoreError.invalid("The PDF filename is empty.") }
         guard !pages.isEmpty else { throw StoreError.invalid("The PDF contains no pages.") }
-        let cleanPages = try pages.map { page -> PDFPagePayload in
-            guard page.pageNumber >= 1 else { throw StoreError.invalid("PDF page numbers must be 1-based.") }
-            return PDFPagePayload(pageNumber: page.pageNumber, text: TextRules.collapseWhitespace(page.text), source: page.source)
-        }.sorted { $0.pageNumber < $1.pageNumber }
-
-        let createdAt = Self.timestamp()
-        try transaction {
-            if let existingID = try queryInt("SELECT id FROM documents WHERE filename = ?", [.text(cleanName)]) {
-                if isFullTextSearchAvailable {
-                    try run("DELETE FROM page_search WHERE page_id IN (SELECT id FROM pages WHERE document_id = ?)", [.int(existingID)])
-                }
-                try run("DELETE FROM documents WHERE id = ?", [.int(existingID)])
-            }
-            try run(
-                "INSERT INTO documents(filename, page_count, created_at) VALUES (?, ?, ?)",
-                [.text(cleanName), .int(Int64(cleanPages.count)), .text(createdAt)]
-            )
-            let documentID = sqlite3_last_insert_rowid(db)
-            for page in cleanPages {
-                try run(
-                    "INSERT INTO pages(document_id, page_number, text, source) VALUES (?, ?, ?, ?)",
-                    [.int(documentID), .int(Int64(page.pageNumber)), .text(page.text), .text(page.source)]
-                )
-                let pageID = sqlite3_last_insert_rowid(db)
-                if isFullTextSearchAvailable && !page.text.isEmpty {
-                    try run(
-                        "INSERT INTO page_search(page_id, filename, page_number, text) VALUES (?, ?, ?, ?)",
-                        [.int(pageID), .text(cleanName), .int(Int64(page.pageNumber)), .text(page.text)]
-                    )
-                }
-            }
-        }
+        guard pages.allSatisfy({ $0.pageNumber >= 1 }) else { throw StoreError.invalid("PDF page numbers must be 1-based.") }
+        let target = try beginDocument(filename: cleanName, pageCount: pages.count, fingerprint: nil)
+        try appendPages(pages.sorted { $0.pageNumber < $1.pageNumber }, to: target)
         guard let summary = try listDocuments().first(where: { $0.filename == cleanName }) else {
             throw StoreError.sqlite("The PDF was not saved.")
         }
@@ -133,7 +224,8 @@ actor LocalDocumentStore {
     func listDocuments() throws -> [DocumentSummary] {
         try rows("""
             SELECT documents.id, documents.filename, documents.page_count, documents.created_at,
-                   (SELECT COUNT(*) FROM pages WHERE pages.document_id = documents.id AND pages.text <> '')
+                   (SELECT COUNT(*) FROM pages WHERE pages.document_id = documents.id AND pages.text <> ''),
+                   (SELECT COUNT(*) FROM pages WHERE pages.document_id = documents.id)
             FROM documents ORDER BY documents.created_at DESC, documents.id DESC
             """) { statement in
             DocumentSummary(
@@ -141,6 +233,7 @@ actor LocalDocumentStore {
                 filename: Self.string(statement, 1),
                 pageCount: Int(sqlite3_column_int64(statement, 2)),
                 indexedPageCount: Int(sqlite3_column_int64(statement, 4)),
+                storedPageCount: Int(sqlite3_column_int64(statement, 5)),
                 createdAt: Self.string(statement, 3)
             )
         }

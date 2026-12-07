@@ -31,6 +31,18 @@ nonisolated final class DocumentAssistant: Sendable {
         try await store.replaceDocument(filename: filename, pages: pages)
     }
 
+    func beginImport(filename: String, pageCount: Int, fingerprint: String?) async throws -> LocalDocumentStore.ImportTarget {
+        try await store.beginDocument(filename: filename, pageCount: pageCount, fingerprint: fingerprint)
+    }
+
+    func appendPages(_ pages: [PDFPagePayload], to target: LocalDocumentStore.ImportTarget) async throws {
+        try await store.appendPages(pages, to: target)
+    }
+
+    func deleteDocument(filename: String) async throws {
+        try await store.deleteDocument(filename: filename)
+    }
+
     func documents() async throws -> [DocumentSummary] {
         try await store.listDocuments()
     }

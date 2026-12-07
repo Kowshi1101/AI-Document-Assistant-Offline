@@ -8,6 +8,7 @@ struct HomeView: View {
     @State private var showingPDFPicker = false
     @State private var showingHistory = false
     @State private var showingReadiness = false
+    @State private var documentToDelete: DocumentSummary?
 
     init(viewModel: HomeViewModel) {
         _viewModel = State(initialValue: viewModel)
@@ -34,10 +35,18 @@ struct HomeView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Your PDFs")
                                 .font(.headline)
+                            Text("Touch and hold a PDF to delete it.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
                                 ForEach(viewModel.documents) { document in
                                     NavigationLink(value: document) {
                                         DocumentCard(document: document)
+                                    }
+                                    .contextMenu {
+                                        Button("Delete PDF", systemImage: "trash", role: .destructive) {
+                                            documentToDelete = document
+                                        }
                                     }
                                 }
                             }
@@ -88,6 +97,18 @@ struct HomeView: View {
         .sheet(isPresented: $showingHistory) {
             HistorySheet(history: viewModel.history)
                 .presentationDetents([.medium, .large])
+        }
+        .confirmationDialog(
+            "Delete \(documentToDelete?.filename ?? "this PDF")?",
+            isPresented: Binding(get: { documentToDelete != nil }, set: { if !$0 { documentToDelete = nil } }),
+            titleVisibility: .visible,
+            presenting: documentToDelete
+        ) { document in
+            Button("Delete PDF and its history", role: .destructive) {
+                Task { await viewModel.deleteDocument(document) }
+            }
+        } message: { _ in
+            Text("Its pages, search index and saved questions are removed from this iPhone. This can't be undone. The original file in Files is not touched.")
         }
         .sheet(isPresented: $showingReadiness) {
             OfflineReadinessView()

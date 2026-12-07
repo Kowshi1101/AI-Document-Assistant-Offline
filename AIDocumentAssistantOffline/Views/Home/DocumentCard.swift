@@ -16,6 +16,11 @@ struct DocumentCard: View {
             Text("\(document.pageCount) page\(document.pageCount == 1 ? "" : "s")")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if !document.isComplete {
+                Text("Import stopped at page \(document.storedPageCount) of \(document.pageCount). Add it again to finish.")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
             Spacer(minLength: 0)
             Text("Open PDF")
                 .font(.caption.weight(.medium))
