@@ -50,6 +50,7 @@ AIDocumentAssistantOffline/
 ├── Models/                      Plain data types, no logic
 │   ├── Document.swift                 DocumentSummary, PDFPagePayload, PageMatch
 │   ├── Answer.swift                   Citation, GroundedAnswer, ChatResponse
+│   ├── TopicFacts.swift               fact headings, relationship kinds, drafts
 │   └── ChatHistoryItem.swift
 ├── Views/                       SwiftUI screens and components (UI only)
 │   ├── Home/                          HomeView, DocumentCard, ModelStatusCard
@@ -63,12 +64,18 @@ AIDocumentAssistantOffline/
 │   ├── DocumentAssistant.swift        the one entry point the view models call
 │   ├── Indexing/PDFIndexer.swift      PDFKit + Vision OCR
 │   ├── Storage/LocalDocumentStore.swift  SQLite + FTS5 (Application Support)
+│   ├── Topics/                       study features
+│   │   ├── TopicProfiler.swift          "Who is Ravi?": every mention → checked facts under headings
+│   │   ├── RelationshipFinder.swift     "link between Ravi and Meena?"
+│   │   └── QuestionMaker.swift          practice exam questions with pages
 │   ├── Tables/                       exact answers from results tables
 │   │   ├── ResultTable.swift            finds header columns and rows on a page
 │   │   └── TableAnswerer.swift          roll-number lookup, counts, ranges, top N, average
 │   └── AI/
 │       ├── AnswerGenerating.swift        protocol every answer engine follows
-│       ├── FoundationModelAnswerEngine.swift  Apple on-device model
+│       ├── FoundationModelAnswerEngine.swift  Apple on-device model (exam-style answers)
+│       ├── FoundationModelTopicEngine.swift   model calls for facts, links, questions
+│       ├── ModelErrors.swift             iOS 26 and iOS 27 model errors
 │       ├── ExtractiveAnswerEngine.swift  model-free fallback
 │       ├── AnswerValidator.swift         checks every quote against stored text
 │       └── OnDeviceModelStatus.swift     is Apple Intelligence ready?
@@ -98,6 +105,11 @@ AIDocumentAssistantOffline/
 | Long table lists | First 100 shown, all of them via Share; the list is kept in History |
 | PDF re-imported with new text | Old history answers are marked outdated |
 | New question after a search | Old search results are cleared |
+| Question about another book or chapter | "The document does not say." plus the missing words and what this PDF is mostly about |
+| Character never meets another | "Never appear together", with the pages where each appears |
+| Model invents a fact, link or question | Dropped: its quote must be in the page and its words must come from that passage |
+| Medical PDF refused as "sensitive" | Content-transformation guardrails, then a plain-text retry |
+| Model errors on iOS 27 | `LanguageModelError` handled alongside the iOS 26 errors |
 
 ## Two apps, side by side
 

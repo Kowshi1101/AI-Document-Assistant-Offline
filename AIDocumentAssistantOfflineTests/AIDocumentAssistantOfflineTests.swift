@@ -232,7 +232,7 @@ struct AssistantTests {
         let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
 
         let round1 = try await assistant.ask("Give me a summary of round 1", documentFilename: "games.pdf")
-        #expect(round1.answer.citations.map(\.pageNumber) == [2])
+        #expect(Set(round1.answer.citations.map(\.pageNumber)) == [2])
         #expect(round1.answer.answer.contains("quiz"))
 
         let round3 = try await assistant.ask("Summarize round 3", documentFilename: "games.pdf")
@@ -594,6 +594,36 @@ struct OnDeviceModelTests {
     }
 }
 
+/// The study features with the real on-device model (physical iPhone only).
+struct OnDeviceStudyTests {
+    @Test(.enabled(if: isPhysicalDevice && OnDeviceModelStatus.current().isAvailable))
+    func realModelWritesSummariesLinksAndQuestions() async throws {
+        let store = try await studyStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store)
+
+        let ravi = try await assistant.ask("Who is Ravi?", documentFilename: "story.pdf")
+        print("On-device character summary (\(ravi.engine.rawValue)):\n\(ravi.answer.answer)")
+        #expect(ravi.answer.answer.hasPrefix("Ravi"))
+        #expect(!ravi.answer.citations.isEmpty)
+
+        let strep = try await assistant.ask("Tell me about Streptococcus", documentFilename: "med.pdf")
+        print("On-device medical summary (\(strep.engine.rawValue)):\n\(strep.answer.answer)")
+        #expect(strep.answer.answer.contains("Not medical advice."))
+
+        let link = try await assistant.ask("Is there any link between Ravi and Meena?", documentFilename: "story.pdf")
+        print("On-device link (\(link.engine.rawValue)):\n\(link.answer.answer)")
+        #expect(link.answer.answer.hasPrefix("Ravi and Meena:"))
+
+        let questions = try await assistant.ask("Give me important questions", documentFilename: "med.pdf")
+        print("On-device questions (\(questions.engine.rawValue)):\n\(questions.answer.answer)")
+        #expect(!questions.answer.citations.isEmpty)
+
+        let exam = try await assistant.ask("What does Streptococcus cause?", documentFilename: "med.pdf")
+        print("On-device exam answer (\(exam.engine.rawValue)):\n\(exam.answer.answer)")
+        #expect(exam.answer.answer.lowercased().contains("throat"))
+    }
+}
+
 struct ScreenEdgeCaseTests {
     @Test func shareListIsKeptInHistory() async throws {
         let header = "RESULT S.No. Roll Number Score"
@@ -634,5 +664,213 @@ struct ScreenEdgeCaseTests {
         await viewModel.ask()
         #expect(viewModel.results.isEmpty && !viewModel.hasSearched)
         #expect(viewModel.response != nil)
+    }
+}
+
+// MARK: - Study features: topic summaries, links, practice questions
+
+/// A made-up story and a made-up medical note.
+private func studyStore(_ directory: URL) async throws -> LocalDocumentStore {
+    let store = try LocalDocumentStore(directory: directory)
+    try await store.replaceDocument(filename: "story.pdf", pages: [
+        page(1, "Kalur is a small village by the river. Ravi is a farmer's son from Kalur. He runs his father's rice mill."),
+        page(2, "Meena is Ravi's cousin. She lives in the town. Ravi visits Meena every Sunday."),
+        page(3, "Vikram is a greedy landlord. He hated Ravi and burned the mill."),
+        page(4, "Arun works at the post office in the town. Arun never left the town."),
+        page(5, "At the end, Ravi saves Meena from the fire. Everyone calls Ravi the hero of Kalur."),
+    ])
+    try await store.replaceDocument(filename: "med.pdf", pages: [
+        page(1, "Streptococcus is a bacteria that causes throat infection. It spreads through coughing. Symptoms include sore throat and fever."),
+        page(2, "Streptococcus infection is treated with penicillin for ten days. Washing hands helps prevent the infection."),
+    ])
+    return store
+}
+
+/// Stands in for Apple's model in the study features.
+private struct StubStudyModel: StudyGenerating {
+    var facts = TopicFactDraft(kind: "", facts: [])
+    var overview = ""
+    var relationship = RelationshipDraft(kind: .unclear, explanation: "", evidence: [])
+    var questions: [QuestionDraft] = []
+
+    func facts(topic: String, passages: [EvidencePassage]) async throws -> TopicFactDraft { facts }
+    func overview(topic: String, kind: String, facts: [String]) async throws -> String { overview }
+    func relationship(first: String, second: String, passages: [EvidencePassage]) async throws -> RelationshipDraft { relationship }
+    func questions(passages: [EvidencePassage]) async throws -> [QuestionDraft] { questions }
+}
+
+struct StudyFeatureTests {
+    @Test func recognisesTopicLinkAndPracticeQuestions() {
+        #expect(TextRules.topicTerms("Who is Ravi?") == ["ravi"])
+        #expect(TextRules.topicTerms("Tell me about Streptococcus") == ["streptococcus"])
+        #expect(TextRules.topicTerms("What is malaria?") == ["malaria"])
+        #expect(TextRules.topicTerms("What is a virus?") == ["virus"])
+        #expect(TextRules.topicTerms("What is Ravi's character?") == ["ravi"])
+        #expect(TextRules.topicTerms("Give me a character sketch of Ravi") == ["ravi"])
+        #expect(TextRules.topicTerms("Character summary of Ravi") == ["ravi"])
+        #expect(TextRules.topicTerms("Summary of round 1") == ["round", "1"])
+        #expect(TextRules.topicTerms("What is the floor color?") == nil)
+        #expect(TextRules.topicTerms("What time does the shop open?") == nil)
+        #expect(TextRules.topicTerms("Who is the hero?") == nil)
+        #expect(TextRules.topicTerms("Who is Ravi's cousin?") == nil)
+        #expect(TextRules.topicTerms("Summarize this PDF") == nil)
+
+        let pairs = [
+            "Is there any link between Ravi and Meena?", "What is the relationship between Ravi and Meena",
+            "How is Ravi related to Meena?", "Are Ravi and Meena friends?", "Did Ravi and Meena ever meet?",
+        ]
+        for question in pairs {
+            let pair = TextRules.relationshipPair(question)
+            #expect(pair?.first == ["ravi"] && pair?.second == ["meena"], "\(question)")
+        }
+        #expect(TextRules.relationshipPair("Who is Ravi?") == nil)
+
+        #expect(TextRules.isPracticeQuestionRequest("What questions can I ask from this?"))
+        #expect(TextRules.isPracticeQuestionRequest("Give me important questions"))
+        #expect(!TextRules.isPracticeQuestionRequest("What time does the shop open?"))
+    }
+
+    @Test func characterSummaryWithoutTheModelGroupsEveryMention() async throws {
+        let store = try await studyStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Who is Ravi?", documentFilename: "story.pdf")
+        let text = response.answer.answer
+        print("Character summary:\n\(text)")
+
+        #expect(response.engine == .extractive)
+        #expect(text.hasPrefix("Ravi"))
+        #expect(text.contains("Who / what\n• Ravi is a farmer's son from Kalur (p. 1)"))
+        #expect(text.contains("Work\n• He runs his father's rice mill (p. 1)"))
+        #expect(text.contains("Relationships\n• Meena is Ravi's cousin (p. 2)"))
+        #expect(text.contains("Role in the story\n• Everyone calls Ravi the hero of Kalur (p. 5)"))
+        #expect(!text.contains("Arun"))
+        #expect(Set(response.answer.citations.map(\.pageNumber)).isSubset(of: [1, 2, 3, 5]))
+    }
+
+    @Test func modelFactsAreKeptOnlyWhenThePDFSaysThem() async throws {
+        let store = try await studyStore(temporaryDirectory())
+        let model = StubStudyModel(
+            facts: TopicFactDraft(kind: "character", facts: [
+                .init(category: .relationships, fact: "Cousin of Meena", source: 2, quote: "Meena is Ravi's cousin."),
+                .init(category: .work, fact: "Owns a red car", source: 1, quote: "Ravi owns a red car."),
+                .init(category: .identity, fact: "A famous doctor in London", source: 1, quote: "Ravi is a farmer's son from Kalur."),
+                .init(category: .role, fact: "The hero of the story", source: 9, quote: "Everyone calls Ravi the hero of Kalur."),
+            ]),
+            overview: "Ravi is Meena's cousin and the hero of Kalur."
+        )
+        let assistant = DocumentAssistant(store: store, topicEngine: model, modelStatus: { .available })
+        let response = try await assistant.ask("Tell me about Ravi", documentFilename: "story.pdf")
+        let text = response.answer.answer
+
+        #expect(response.engine == .appleFoundationModel)
+        #expect(text.hasPrefix("Ravi (character)\nRavi is Meena's cousin and the hero of Kalur."))
+        #expect(text.contains("• Cousin of Meena (p. 2)"))
+        #expect(text.contains("• The hero of the story (p. 5)"))
+        #expect(!text.contains("red car") && !text.contains("London"))
+    }
+
+    @Test func medicalTopicListsCauseTreatmentAndPrevention() async throws {
+        let store = try await studyStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let text = try await assistant.ask("Tell me about Streptococcus", documentFilename: "med.pdf").answer.answer
+        print("Medical summary:\n\(text)")
+
+        #expect(text.contains("Who / what\n• Streptococcus is a bacteria that causes throat infection (p. 1)"))
+        #expect(text.contains("Signs and symptoms\n• Symptoms include sore throat and fever (p. 1)"))
+        #expect(text.contains("Treatment in the PDF\n• Streptococcus infection is treated with penicillin for ten days (p. 2)"))
+        #expect(text.contains("Prevention\n• Washing hands helps prevent the infection (p. 2)"))
+        #expect(text.contains("Not medical advice."))
+    }
+
+    @Test func linksBetweenTwoCharacters() async throws {
+        let store = try await studyStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+
+        let cousins = try await assistant.ask("Is there any link between Ravi and Meena?", documentFilename: "story.pdf")
+        #expect(cousins.answer.answer.hasPrefix("Ravi and Meena: Family"))
+        #expect(cousins.answer.citations.first?.quote == "Meena is Ravi's cousin.")
+
+        let enemies = try await assistant.ask("How is Ravi related to Vikram?", documentFilename: "story.pdf")
+        #expect(enemies.answer.answer.hasPrefix("Ravi and Vikram: Enemies"))
+        #expect(enemies.answer.citations.first?.pageNumber == 3)
+
+        let strangers = try await assistant.ask("Did Ravi and Arun ever meet?", documentFilename: "story.pdf")
+        #expect(strangers.answer.answer.contains("never appear together"))
+        #expect(strangers.answer.answer.contains("Ravi appears on pages 1, 2, 3 and 5; Arun appears on page 4."))
+        #expect(Set(strangers.answer.citations.map(\.pageNumber)) == [1, 4])
+
+        let missing = try await assistant.ask("Are Ravi and Arjun friends?", documentFilename: "story.pdf")
+        #expect(missing.answer == .doesNotSay)
+        #expect(missing.note?.contains("\u{201C}Arjun\u{201D} is not mentioned anywhere in this PDF") == true)
+    }
+
+    @Test func modelLinkNeedsARealQuote() async throws {
+        let store = try await studyStore(temporaryDirectory())
+        let invented = StubStudyModel(relationship: RelationshipDraft(
+            kind: .lovers, explanation: "They fell in love in Paris.", evidence: [.init(source: 1, quote: "Ravi married Meena in Paris.")]
+        ))
+        let assistant = DocumentAssistant(store: store, topicEngine: invented, modelStatus: { .available })
+        let response = try await assistant.ask("Is there any link between Ravi and Meena?", documentFilename: "story.pdf")
+        // The invented verdict is dropped; the keyword rules answer instead.
+        #expect(response.engine == .extractive)
+        #expect(response.answer.answer.hasPrefix("Ravi and Meena: Family"))
+        #expect(!response.answer.answer.contains("Paris"))
+    }
+
+    @Test func practiceQuestionsComeFromThePDF() async throws {
+        let store = try await studyStore(temporaryDirectory())
+        let offline = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let rules = try await offline.ask("Give me important questions", documentFilename: "med.pdf")
+        #expect(rules.answer.answer.contains("1. What is Streptococcus? (p. 1)"))
+
+        let model = StubStudyModel(questions: [
+            QuestionDraft(question: "What does Streptococcus cause?", source: 1, quote: "Streptococcus is a bacteria that causes throat infection."),
+            QuestionDraft(question: "Which country found Streptococcus first?", source: 1, quote: "It was found in Vienna."),
+        ])
+        let withModel = DocumentAssistant(store: store, topicEngine: model, modelStatus: { .available })
+        let response = try await withModel.ask("What questions can I ask?", documentFilename: "med.pdf")
+        #expect(response.engine == .appleFoundationModel)
+        #expect(response.answer.answer.contains("1. What does Streptococcus cause? (p. 1)"))
+        #expect(!response.answer.answer.contains("Vienna") && !response.answer.answer.contains("country"))
+    }
+
+    @Test func questionAboutAnotherBookSaysWhatThisPDFIsAbout() async throws {
+        let store = try await studyStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Who is Arjun?", documentFilename: "story.pdf")
+        #expect(response.answer == .doesNotSay)
+        let note = try #require(response.note)
+        #expect(note.contains("is not mentioned anywhere in this PDF"))
+        #expect(note.hasPrefix("\u{201C}Arjun\u{201D} is not mentioned"))
+        #expect(note.contains("This PDF is mostly about Ravi,") && note.contains("Meena") && note.contains("Kalur"))
+        #expect(note.contains("different book, story or chapter"))
+    }
+
+    @Test func plainTextRepliesAreParsedEvenWhenMessy() {
+        let match = PageMatch(pageID: 1, filename: "med.pdf", pageNumber: 1, excerpt: "",
+                              text: "Streptococcus is a bacteria that causes throat infection. It spreads through coughing.")
+        let passages = [EvidencePassage(source: 1, match: match, prompt: match.text)]
+        // The exact shape the iPhone's model produced once: one line, the placeholder echoed.
+        let messy = "Answer: Streptococcus causes throat infection. Quote [<passage number>]: Streptococcus is a bacteria that causes throat infection. Write one Quote line for each passage used."
+        let draft = FoundationModelAnswerEngine.parsePlainText(messy, passages: passages)
+        #expect(draft.answer == "Streptococcus causes throat infection.")
+        #expect(draft.citations.map(\.quote) == ["Streptococcus is a bacteria that causes throat infection."])
+        #expect(draft.citations.first?.source == 1)
+
+        let tidy = FoundationModelAnswerEngine.parsePlainText("Answer: It spreads through coughing.\nQuote 1: It spreads through coughing.", passages: passages)
+        #expect(tidy.answer == "It spreads through coughing.")
+        #expect(tidy.citations.first?.quote == "It spreads through coughing.")
+    }
+
+    @Test func examAnswerMustComeFromThePassages() async throws {
+        let store = try await seededStore(temporaryDirectory())
+        let model = StubModel(reply: DraftAnswer(
+            answer: "The shop opens at nine a.m. Most shops in Europe open early because of tradition.",
+            citations: [.init(source: 1, quote: "The shop opens at nine a.m.")]
+        ))
+        let assistant = DocumentAssistant(store: store, modelEngine: model, modelStatus: { .available })
+        let response = try await assistant.ask("What time does the shop open?", documentFilename: "text.pdf")
+        #expect(response.engine == .extractive)
+        #expect(!response.answer.answer.contains("Europe"))
     }
 }

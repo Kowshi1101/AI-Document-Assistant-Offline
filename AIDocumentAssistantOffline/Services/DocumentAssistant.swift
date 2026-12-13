@@ -6,6 +6,7 @@ nonisolated final class DocumentAssistant: Sendable {
     let store: LocalDocumentStore
     private let modelEngine: any AnswerGenerating
     private let fallbackEngine: any AnswerGenerating
+    private let topicEngine: any StudyGenerating
     private let modelStatus: @Sendable () -> OnDeviceModelStatus
 
     /// Characters of passage text sent to the on-device model. Apple's model has
@@ -16,11 +17,13 @@ nonisolated final class DocumentAssistant: Sendable {
         store: LocalDocumentStore,
         modelEngine: any AnswerGenerating = FoundationModelAnswerEngine(),
         fallbackEngine: any AnswerGenerating = ExtractiveAnswerEngine(),
+        topicEngine: any StudyGenerating = FoundationModelTopicEngine(),
         modelStatus: @escaping @Sendable () -> OnDeviceModelStatus = { OnDeviceModelStatus.current() }
     ) {
         self.store = store
         self.modelEngine = modelEngine
         self.fallbackEngine = fallbackEngine
+        self.topicEngine = topicEngine
         self.modelStatus = modelStatus
     }
 
@@ -76,7 +79,7 @@ nonisolated final class DocumentAssistant: Sendable {
 
     /// Answers from the selected PDF only, validates every citation against the
     /// stored page text, and saves the result to history.
-    func ask(_ rawQuestion: String, documentFilename: String) async throws -> ChatResponse {
+    func ask(_ rawQuestion: String, documentFilename: String, progress: (@Sendable (String) -> Void)? = nil) async throws -> ChatResponse {
         let question = rawQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { throw AssistantError.emptyQuestion }
 
@@ -90,6 +93,48 @@ nonisolated final class DocumentAssistant: Sendable {
             var response = try await finish(question, checked, engine: isAnswered ? .table : .none, documentFilename: documentFilename, export: export)
             response.export = export
             return response
+        }
+
+        let modelReady = modelStatus().isAvailable
+
+        // "What questions can I ask?": exam questions from the whole PDF.
+        if TextRules.isPracticeQuestionRequest(question) {
+            progress?("Reading this PDF for questions…")
+            let maker = QuestionMaker(store: store, engine: modelReady ? topicEngine : nil)
+            if let result = try await maker.make(documentFilename: documentFilename, progress: progress) {
+                let checked = try await revalidatedAgainstStore(result.answer)
+                if checked != .doesNotSay {
+                    return try await finish(question, checked, engine: result.usedModel ? .appleFoundationModel : .extractive, documentFilename: documentFilename)
+                }
+            }
+        }
+
+        // "Is there any link between Ravi and Meena?"
+        if let pair = TextRules.relationshipPair(question) {
+            progress?("Looking for passages with both…")
+            let finder = RelationshipFinder(store: store, engine: modelReady ? topicEngine : nil)
+            if let finding = try await finder.find(first: pair.first, second: pair.second, documentFilename: documentFilename) {
+                let checked = try await revalidatedAgainstStore(finding.answer)
+                if checked != .doesNotSay {
+                    return try await finish(question, checked, engine: finding.usedModel ? .appleFoundationModel : .extractive, documentFilename: documentFilename)
+                }
+            }
+            return try await notFound(question, documentFilename: documentFilename, terms: pair.first + pair.second)
+        }
+
+        // "Who is Ravi?", "Tell me about Streptococcus": every mention, grouped
+        // under headings. Falls through to a normal answer when no sentence
+        // mentions the topic.
+        if let terms = TextRules.topicTerms(question) {
+            progress?("Finding every mention in this PDF…")
+            let profiler = TopicProfiler(store: store, engine: modelReady ? topicEngine : nil)
+            if let profile = try await profiler.profile(terms: terms, documentFilename: documentFilename, progress: progress) {
+                let checked = try await revalidatedAgainstStore(profile.answer)
+                if checked != .doesNotSay {
+                    let engine: AnswerEngineKind = profile.usedModel ? .appleFoundationModel : .extractive
+                    return try await finish(question, checked, engine: engine, documentFilename: documentFilename)
+                }
+            }
         }
 
         let isSummary = TextRules.isSummaryRequest(question)
@@ -108,19 +153,53 @@ nonisolated final class DocumentAssistant: Sendable {
         }
 
         guard !matches.isEmpty else {
-            return try await finish(question, .doesNotSay, engine: .none, documentFilename: documentFilename)
+            return try await notFound(question, documentFilename: documentFilename)
         }
 
         if isSummary && evidenceTerms.isEmpty && matches.count > Self.summaryPagesPerSection {
             let (answer, engine) = try await sectionedSummary(question, pages: matches)
             let checked = try await revalidatedAgainstStore(answer)
-            return try await finish(question, checked, engine: checked == .doesNotSay ? .none : engine, documentFilename: documentFilename)
+            if checked == .doesNotSay { return try await notFound(question, documentFilename: documentFilename) }
+            return try await finish(question, checked, engine: engine, documentFilename: documentFilename)
         }
 
         let passages = Self.passages(for: matches, question: question, isSummary: isSummary)
         let (grounded, engine) = try await groundedAnswer(question, passages: passages, isSummary: isSummary)
         let answer = try await revalidatedAgainstStore(grounded)
-        return try await finish(question, answer, engine: answer == .doesNotSay ? .none : engine, documentFilename: documentFilename)
+        if answer == .doesNotSay { return try await notFound(question, documentFilename: documentFilename) }
+        return try await finish(question, answer, engine: engine, documentFilename: documentFilename)
+    }
+
+    /// "The document does not say.", plus a note on why: which words of the
+    /// question are not in this PDF, and what the PDF is mostly about, so a
+    /// question about a different book or chapter is easy to spot.
+    private func notFound(_ question: String, documentFilename: String, terms: [String]? = nil) async throws -> ChatResponse {
+        var response = try await finish(question, .doesNotSay, engine: .none, documentFilename: documentFilename)
+        response.note = try await notFoundNote(question, documentFilename: documentFilename, terms: terms)
+        return response
+    }
+
+    func notFoundNote(_ question: String, documentFilename: String, terms: [String]? = nil) async throws -> String? {
+        let questionTerms = terms ?? TextRules.subjectTerms(question).filter {
+            !TextRules.summaryWords.contains($0) && !TextRules.topicWords.contains($0) && !TextRules.relationWords.contains($0)
+        }
+        var missing: [String] = []
+        for term in questionTerms where term.count > 2 {
+            if try await store.search(term, filename: documentFilename, limit: 1, requireAll: true).isEmpty { missing.append(term) }
+        }
+        let subjects = TextRules.mainSubjects(try await store.pagesForDocument(filename: documentFilename).map(\.text))
+        let about = subjects.isEmpty ? "" : "This PDF is mostly about \(TextRules.naturalList(subjects))."
+
+        if !missing.isEmpty {
+            // Shown as the user typed it: "Arjun", not "arjun".
+            let typed = question.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            let words = TextRules.naturalList(missing.map { term in
+                "\u{201C}\(typed.first { $0.lowercased() == term } ?? term)\u{201D}"
+            }, joiner: "or")
+            let different = subjects.isEmpty ? "" : " \(about) Your question may be about a different book, story or chapter."
+            return "\(words) is not mentioned anywhere in this PDF.\(different)"
+        }
+        return about.isEmpty ? nil : "No passage in this PDF answers this directly. \(about)"
     }
 
     /// Drafts with the on-device model when it is ready, validates every quote,
@@ -140,6 +219,12 @@ nonisolated final class DocumentAssistant: Sendable {
         }
 
         var answer = AnswerValidator.validate(draft, passages: passages, question: question, isSummary: isSummary)
+        // An exam-style explanation must be written from the passages, not from
+        // what the model already knows.
+        if answer != .doesNotSay && engine.kind != fallbackEngine.kind
+            && !TopicProfiler.isSupported(answer.answer, by: passages.map(\.match.text).joined(separator: " ") + " " + question, threshold: 0.6) {
+            answer = .doesNotSay
+        }
         if answer == .doesNotSay && engine.kind != fallbackEngine.kind {
             engine = fallbackEngine
             let fallback = try await engine.draft(question: question, passages: passages, isSummary: isSummary)
@@ -187,9 +272,7 @@ nonisolated final class DocumentAssistant: Sendable {
 
     /// Up to `count` pages spread evenly through `pages`, first and last included.
     static func evenlySpaced(_ pages: [PageMatch], count: Int) -> [PageMatch] {
-        guard pages.count > count, count > 1 else { return Array(pages.prefix(max(count, 1))) }
-        let step = Double(pages.count - 1) / Double(count - 1)
-        return (0..<count).map { pages[Int((Double($0) * step).rounded())] }
+        TopicProfiler.spread(pages, count: count)
     }
 
     /// Final check that each quote is still present in the page stored in SQLite.

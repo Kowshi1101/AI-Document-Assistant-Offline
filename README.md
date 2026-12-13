@@ -21,8 +21,21 @@ UI flow: home screen with **+** (Add PDF) and **History** at the top right, PDFs
 
 ### Answer engines
 
-1. **Apple on-device model** (`FoundationModels`, `SystemLanguageModel.default`) is used when Apple Intelligence is available. The prompt contains only passages from the selected PDF. Output is structured (`@Generable`) as an answer plus `{source, quote}` citations.
+1. **Apple on-device model** (`FoundationModels`) is used when Apple Intelligence is available. The prompt contains only passages from the selected PDF. Output is structured (`@Generable`) as an exam-style answer (the direct answer, then a short explanation from the passages) plus `{source, quote}` citations. The model uses Apple's *content transformation* guardrails, since it only works on the user's own PDF; if a structured reply is still refused as sensitive (common for medical PDFs), it is asked again for a plain-text `Answer: … / Quote 1: …` reply, which is checked the same way.
 2. **Offline extractive engine** is used when the device has no Apple Intelligence, when it is turned off or still downloading, or when the model refuses or fails. It answers with the stored sentences that contain every meaningful question term, and summarizes by quoting each page's opening sentences. It needs no model.
+
+### Study features
+
+Built for students who load a chapter, a subject or a whole book and ask about it like an exam:
+
+| Ask | What you get | Code |
+| --- | --- | --- |
+| "Who is Ravi?", "Tell me about Streptococcus", "Character sketch of Ravi", "Summary of round 1" | A summary grouped under headings (Who / what, Relationships, Work, Nature, What happens, Role in the story, What it causes, Signs and symptoms, Treatment in the PDF, Prevention), each point with its page. Medical topics end with "Not medical advice." | `Services/Topics/TopicProfiler.swift` |
+| "Is there any link between Ravi and Meena?", "Did Ravi and Arun ever meet?" | Family, friends, lovers, married, enemies, rivals, colleagues, the same person, or "never appear together" with the pages where each one appears | `Services/Topics/RelationshipFinder.swift` |
+| "Give me important questions", "What questions can I ask?" | Up to 12 exam questions from across the PDF, each with the page that answers it | `Services/Topics/QuestionMaker.swift` |
+| A question about something not in the PDF | "The document does not say.", plus which words are missing and what the PDF is mostly about ("This PDF is mostly about Ravi, Meena and Kalur. Your question may be about a different book, story or chapter.") | `DocumentAssistant.notFoundNote` |
+
+A topic summary reads every sentence that names the topic, plus the sentence before it and the two after it (so "He is her cousin." is kept), up to 40 passages spread through the PDF. It sends them to the model in up to 5 batches that fit its context, keeps a fact only when its quote is in the stored page and its words come from that passage, and adds keyword-rule facts the model missed. Without the model, keyword rules sort the same sentences under the headings. A short overview is added only when its words come from the checked facts.
 
 Either way, the result has this shape:
 
@@ -78,6 +91,8 @@ To add a bundled quantized model for non-Apple-Intelligence devices (for example
 - An answer that needs two pages together, or a comparison between pages, may come back as `The document does not say.`
 - Results-table answers need a header row and a serial-number column (`S.No.`).
 - Search matches word prefixes and is not semantic. Questions whose wording differs from the PDF may return `The document does not say.`
+- Topic summaries find a character by name. A character called by another name ("the boy", a nickname) is not linked to them, and a long book is read from at most 40 mentions, spread evenly. "Hero" or "villain" is the model's reading of the quoted lines.
+- The link between two characters needs both names in the same passage (a sentence and its neighbours).
 - OCR quality depends on scan quality. Handwriting is not supported reliably.
 - Password-protected PDFs must be unlocked before import.
 
@@ -94,7 +109,7 @@ Open `AIDocumentAssistantOffline.xcodeproj` in Xcode 26.4+ and run the `AIDocume
 
 To run on a real iPhone, create `Signing.local.xcconfig` next to `Signing.xcconfig` containing `DEVELOPMENT_TEAM = <your Team ID>` (git ignores it), or pick your team in Xcode › Signing & Capabilities.
 
-Unit tests (`AIDocumentAssistantOfflineTests`, 43 tests in 9 suites) cover persistence across a store restart, PDF-scoped search and history, wrong-subject citation rejection, invented-quote rejection, extractive fallback, sectioned summaries, the JSON shape, results-table lookups, counts, ranges, top-N and averages (on made-up rows), import edge cases (same name, interrupted import, garbled text, hyphenation), Delete PDF, and the history/stale-result screen fixes. They also generate a mixed searchable + color-scanned PDF and check OCR and 1-based page numbers. On a physical Apple Intelligence iPhone, an extra test asks the real on-device model.
+Unit tests (`AIDocumentAssistantOfflineTests`, 54 tests in 11 suites) cover topic summaries, character links, practice questions and the not-in-this-PDF note (on a made-up story and medical note), rejection of invented facts, links and questions, exam answers that add outside knowledge, plain-text reply parsing, persistence across a store restart, PDF-scoped search and history, wrong-subject citation rejection, invented-quote rejection, extractive fallback, sectioned summaries, the JSON shape, results-table lookups, counts, ranges, top-N and averages (on made-up rows), import edge cases (same name, interrupted import, garbled text, hyphenation), Delete PDF, and the history/stale-result screen fixes. They also generate a mixed searchable + color-scanned PDF and check OCR and 1-based page numbers. On a physical Apple Intelligence iPhone, two extra tests ask the real on-device model, including the study features.
 
 ```bash
 xcodebuild test -project AIDocumentAssistantOffline.xcodeproj -scheme AIDocumentAssistantOffline -destination 'platform=iOS,name=<your iPhone>' -only-testing:AIDocumentAssistantOfflineTests

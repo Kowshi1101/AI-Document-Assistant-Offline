@@ -18,6 +18,8 @@ final class DocumentDetailViewModel {
     private(set) var history: [ChatHistoryItem] = []
     private(set) var isSearching = false
     private(set) var isAsking = false
+    /// What a long answer (topic summary, practice questions) is doing now.
+    private(set) var progress: String?
     private(set) var errorMessage: String?
 
     init(document: DocumentSummary, assistant: DocumentAssistant) {
@@ -54,12 +56,17 @@ final class DocumentDetailViewModel {
             hasSearched = false
         }
         do {
-            response = try await assistant.ask(trimmedQuery, documentFilename: document.filename)
+            response = try await assistant.ask(trimmedQuery, documentFilename: document.filename) { [weak self] step in
+                Task { @MainActor in
+                    if self?.isAsking == true { self?.progress = step }
+                }
+            }
             await loadHistory()
         } catch {
             errorMessage = "Could not answer: \(error.localizedDescription)"
         }
         isAsking = false
+        progress = nil
     }
 
     func loadHistory() async {

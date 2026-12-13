@@ -46,4 +46,6 @@ nonisolated struct ChatResponse: Sendable {
     let historyItem: ChatHistoryItem
     /// A full list too long for the answer text (shared, not saved to history).
     var export: TableExport? = nil
+    /// Why nothing was found, and what the PDF is about instead.
+    var note: String? = nil
 }

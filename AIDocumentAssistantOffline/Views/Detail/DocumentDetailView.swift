@@ -42,13 +42,13 @@ struct DocumentDetailView: View {
 
                 // The answer comes first; the matching pages follow it.
                 if viewModel.isAsking {
-                    ProgressView(appState.modelStatus.isAvailable
+                    ProgressView(viewModel.progress ?? (appState.modelStatus.isAvailable
                                  ? "Thinking on this iPhone…"
-                                 : "Finding the answer in this PDF…")
+                                 : "Finding the answer in this PDF…"))
                 }
 
                 if let response = viewModel.response {
-                    AnswerCard(answer: response.answer, engine: response.engine, export: response.export)
+                    AnswerCard(answer: response.answer, engine: response.engine, export: response.export, note: response.note)
                 }
 
                 if let errorMessage = viewModel.errorMessage {

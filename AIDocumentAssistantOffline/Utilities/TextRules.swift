@@ -72,6 +72,179 @@ nonisolated enum TextRules {
         subjectTerms(question).filter { !summaryWords.contains($0) }
     }
 
+    /// Words that only ask for a topic summary ("character sketch of", "details about").
+    static let topicWords: Set<String> = [
+        "character", "characters", "sketch", "profile", "role", "roles", "details", "detail",
+        "information", "info", "everything", "know", "full", "complete", "person", "story",
+    ]
+
+    /// Openings that ask about one topic rather than one fact.
+    private static let topicLeadIns = [
+        "tell me everything about ", "tell me more about ", "tell me about ", "tell about ",
+        "what do you know about ", "what does the pdf say about ", "what does this pdf say about ",
+        "what does the document say about ", "what does it say about ",
+        "give me details about ", "give me details of ", "give me information about ",
+        "information about ", "information on ", "details about ", "details of ",
+        "describe ", "explain ", "character sketch of ", "character summary of ",
+        "character of ", "profile of ", "about ",
+    ]
+
+    /// Words that start a fact question rather than a topic ("who is the hero?").
+    private static let determiners: Set<String> = [
+        "the", "this", "that", "these", "those", "his", "her", "its", "their", "my", "your", "our", "it", "he", "she", "they",
+    ]
+
+    /// The topic of a "tell me about X" question: "Who is Ravi?" gives ["ravi"],
+    /// "Tell me about Streptococcus" gives ["streptococcus"], "Summary of round 1"
+    /// gives ["round", "1"]. Returns nil for a fact question ("What is the floor
+    /// color?", "What time does the shop open?") and for a whole-PDF summary.
+    static func topicTerms(_ question: String) -> [String]? {
+        if isSummaryRequest(question) {
+            let terms = summaryTopicTerms(question).filter { !topicWords.contains($0) }
+            return terms.isEmpty ? nil : terms
+        }
+
+        var text = normalise(question)
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ?.!"))
+        for polite in ["please ", "pls ", "can you ", "could you ", "kindly "] where text.hasPrefix(polite) {
+            text.removeFirst(polite.count)
+        }
+
+        var subject: String?
+        if let leadIn = topicLeadIns.first(where: { text.hasPrefix($0) }) {
+            subject = String(text.dropFirst(leadIn.count))
+        } else if let leadIn = topicLeadIns.dropLast().first(where: { $0.count > 10 && text.contains(" " + $0) }),
+                  let range = text.range(of: " " + leadIn) {
+            // "Give me a character sketch of Ravi", "I want details about malaria".
+            subject = String(text[range.upperBound...])
+        } else if let leadIn = ["who is ", "who was ", "who are ", "who were ", "what is ", "what are ", "what's ", "whats "]
+            .first(where: { text.hasPrefix($0) }) {
+            let rest = String(text.dropFirst(leadIn.count))
+            let words = tokens(rest)
+            // "What is the floor color?" and "who is the hero?" are fact questions.
+            guard let first = words.first, !determiners.contains(first) else { return nil }
+            // "Who is Ravi's cousin?" asks one fact; "What is Ravi's character?" asks about Ravi.
+            if let apostrophe = words.firstIndex(of: "s"), apostrophe > 0,
+               words[(apostrophe + 1)...].contains(where: { !topicWords.contains($0) && !ignoredWords.contains($0) }) {
+                return nil
+            }
+            if leadIn.hasPrefix("what") {
+                let meaningful = words.filter { $0 != "a" && $0 != "an" }
+                guard meaningful.count <= 4, !meaningful.contains(where: { ignoredWords.contains($0) && $0 != "s" }) else { return nil }
+            }
+            subject = rest
+        }
+        guard let subject else { return nil }
+        let terms = subjectTerms(subject).filter { !topicWords.contains($0) && !summaryWords.contains($0) }
+        return terms.isEmpty ? nil : terms
+    }
+
+    /// Words that only ask about a link ("friends", "related", "know each other").
+    static let relationWords: Set<String> = [
+        "link", "links", "linked", "relation", "relations", "relationship", "relationships", "related", "connection",
+        "connected", "bond", "between", "each", "other", "know", "knew", "meet", "met", "friends", "friend",
+        "enemies", "enemy", "lovers", "lover", "same", "person", "people", "married", "siblings", "brothers",
+        "sisters", "cousins", "rivals", "any", "there", "characters", "character", "two", "both", "together", "ever",
+    ]
+
+    private static let relationPatterns = [
+        #"(?:link|links|relation|relationship|relationships|connection|bond)s? (?:between|of) (.+?) (?:and|with|&) (.+)"#,
+        #"how (?:is|was) (.+?) (?:related|connected|linked) (?:to|with) (.+)"#,
+        #"how (?:are|were|do|did) (.+?) (?:and|&) (.+?) (?:related|connected|linked|know each other|meet|met)\b"#,
+        #"^(?:are|were|is|was|do|did|have|had) (.+?) (?:and|&) (.+?) (?:ever )?(?:friends|enemies|lovers|related|connected|linked|the same|same person|know each other|meet|met|married|siblings|brothers|sisters|cousins|rivals)\b"#,
+        #"^(?:is|was) (.+?) (?:the same (?:person )?as|related to|connected to|linked to|married to|friends with|the enemy of) (.+)"#,
+        #"^(.+?) (?:and|&) (.+?) (?:relationship|relation|link|connection)$"#,
+    ]
+
+    /// The two sides of "Is there any link between Ravi and Meena?": (["ravi"], ["meena"]).
+    static func relationshipPair(_ question: String) -> (first: [String], second: [String])? {
+        var text = normalise(question)
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .trimmingCharacters(in: CharacterSet(charactersIn: " ?.!"))
+        for polite in ["please ", "can you tell me ", "tell me ", "is there any ", "is there a ", "what is the ", "what's the ", "whats the "]
+        where text.hasPrefix(polite) {
+            text.removeFirst(polite.count)
+        }
+        for pattern in relationPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let firstRange = Range(match.range(at: 1), in: text),
+                  let secondRange = Range(match.range(at: 2), in: text) else { continue }
+            let clean: (Substring) -> [String] = { side in
+                subjectTerms(String(side)).filter { !relationWords.contains($0) && !topicWords.contains($0) && !summaryWords.contains($0) }
+            }
+            let first = clean(text[firstRange])
+            let second = clean(text[secondRange])
+            if !first.isEmpty && !second.isEmpty && first != second { return (first, second) }
+        }
+        return nil
+    }
+
+    /// "What questions can I ask?", "important questions", "quiz me".
+    static func isPracticeQuestionRequest(_ question: String) -> Bool {
+        let lowered = normalise(question).replacingOccurrences(of: "\u{2019}", with: "'")
+        let phrases = [
+            "important questions", "practice questions", "exam questions", "possible questions", "expected questions",
+            "questions can i ask", "questions should i ask", "questions i can ask", "questions to ask", "questions may come",
+            "questions will come", "question paper", "make questions", "make some questions", "generate questions",
+            "create questions", "give me questions", "give questions", "questions from this", "questions on this",
+            "questions about this", "what questions", "which questions", "quiz me", "test me", "ask me questions",
+        ]
+        return phrases.contains { lowered.contains($0) }
+    }
+
+    private static let commonCapitalized: Set<String> = [
+        "The", "This", "That", "These", "Those", "They", "There", "Then", "When", "What", "Where", "Which", "While",
+        "Page", "Chapter", "Figure", "Fig", "Table", "Section", "Part", "Unit", "Lesson", "Note", "See", "And", "But",
+        "January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+        "November", "December", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+        "Mr", "Mrs", "Ms", "Dr", "Sir", "Madam", "God", "English", "Yes", "No", "Oh",
+    ]
+
+    private static let commonLongWords: Set<String> = [
+        "because", "before", "should", "through", "between", "without", "another", "people", "little", "always",
+        "however", "although", "different", "something", "nothing", "everything", "around", "against", "during",
+        "whether", "therefore", "example", "important", "following", "called", "number", "within", "become",
+        "became", "others", "itself", "himself", "herself", "themselves", "really", "thought", "looked", "turned",
+        "inside", "outside", "toward", "towards", "almost", "enough", "rather", "across", "behind", "beyond",
+        "except", "further", "perhaps", "already", "usually", "whose", "should", "would", "could", "things",
+        "become", "chapter", "section", "figure", "answer", "question", "questions", "answers", "page",
+    ]
+
+    /// The names or terms a PDF mentions most: words capitalized mid-sentence
+    /// ("Ravi", "Kalur"), or else its most repeated long words ("bacteria").
+    static func mainSubjects(_ pageTexts: [String], count: Int = 4) -> [String] {
+        var names: [String: Int] = [:]
+        let regex = try? NSRegularExpression(pattern: #"(?<=[a-z,;:] )[A-Z][a-z]{2,}"#)
+        for text in pageTexts {
+            let clean = collapseWhitespace(text)
+            regex?.enumerateMatches(in: clean, range: NSRange(clean.startIndex..., in: clean)) { match, _, _ in
+                guard let match, let range = Range(match.range, in: clean) else { return }
+                let word = String(clean[range])
+                if !commonCapitalized.contains(word) { names[word, default: 0] += 1 }
+            }
+        }
+        let topNames = names.filter { $0.value >= 2 }.sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }
+        if topNames.count >= 2 { return topNames.prefix(count).map(\.key) }
+
+        var words: [String: Int] = [:]
+        for text in pageTexts {
+            for word in tokens(text) where word.count >= 6 && !commonLongWords.contains(word) && !word.allSatisfy(\.isNumber) {
+                words[word, default: 0] += 1
+            }
+        }
+        return words.filter { $0.value >= 3 }
+            .sorted { $0.value > $1.value || ($0.value == $1.value && $0.key < $1.key) }
+            .prefix(count).map(\.key)
+    }
+
+    /// "a", "a and b", "a, b and c".
+    static func naturalList(_ items: [String], joiner: String = "and") -> String {
+        guard items.count > 1, let last = items.last else { return items.first ?? "" }
+        return items.dropLast().joined(separator: ", ") + " \(joiner) " + last
+    }
+
     /// Terms a page must contain before it can back an answer: the question's
     /// subject terms, or a summary's topic terms (none for a whole-PDF summary).
     static func evidenceTerms(_ question: String, isSummary: Bool) -> [String] {
