@@ -874,3 +874,88 @@ struct StudyFeatureTests {
         #expect(!response.answer.answer.contains("Europe"))
     }
 }
+
+// MARK: - Questions about the book itself (author, title, year, publisher)
+
+/// A made-up novel with a cover, a title page and a copyright line.
+private func novelStore(_ directory: URL) async throws -> LocalDocumentStore {
+    let store = try await studyStore(directory)
+    try await store.replaceDocument(filename: "novel.pdf", pages: [
+        page(1, "\"A WONDERFUL READ.\" - DAILY NEWS THE RIVER SONG ASHA K. VARMA"),
+        page(2, "THE RIVER SONG Book One of The Kalur Tales By Asha K. Varma Contents Prologue Chapter 1 Chapter 2"),
+        page(3, "Copyright © 2004 by Asha K. Varma. All rights reserved. Published by Lotus Books."),
+        page(4, "\u{201C}By whose authority?\u{201D} she asked. The authority of the river council was old."),
+        page(5, "Ravi read the letter written by Meena Rao. Meena Rao wrote the letter by the river."),
+    ])
+    return store
+}
+
+struct BookInfoTests {
+    @Test func recognisesQuestionsAboutTheBook() {
+        #expect(TextRules.bookInfoRequest("Who is the author?")?.kind == .author)
+        #expect(TextRules.bookInfoRequest("Who is the author of this pdf")?.extraTerms == [])
+        #expect(TextRules.bookInfoRequest("Who wrote this book?")?.kind == .author)
+        #expect(TextRules.bookInfoRequest("Who is the writer of this novel?")?.kind == .author)
+        let named = TextRules.bookInfoRequest("Who wrote Game of Thrones?")
+        #expect(named?.kind == .author && named?.extraTerms == ["game", "thrones"])
+        #expect(TextRules.bookInfoRequest("What is the name of this book?")?.kind == .title)
+        #expect(TextRules.bookInfoRequest("What is the title?")?.kind == .title)
+        #expect(TextRules.bookInfoRequest("When was this book published?")?.kind == .year)
+        #expect(TextRules.bookInfoRequest("Who is the publisher?")?.kind == .publisher)
+        #expect(TextRules.bookInfoRequest("Who is Ravi?") == nil)
+        #expect(TextRules.bookInfoRequest("What is the floor color?") == nil)
+        #expect(TextRules.bookInfoRequest("What is the name of Ravi's cousin?") == nil)
+        #expect(TextRules.topicTerms("Tell me the summary of this book") == nil)
+    }
+
+    @Test func wordFormsDoNotMatchDifferentWords() {
+        #expect(!TextRules.isForm("authority", of: "author"))
+        #expect(TextRules.isForm("authors", of: "author"))
+        #expect(TextRules.isForm("shops", of: "shop"))
+        #expect(TextRules.isForm("closing", of: "close"))
+        #expect(TextRules.isForm("cities", of: "city"))
+        #expect(!TextRules.pageContainsAllTerms("By whose authority?", terms: ["author"]))
+    }
+
+    @Test func authorComesFromTheTitlePageNotTheStory() async throws {
+        let store = try await novelStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        for question in ["Who is the author?", "Who is the author of this book?", "Who wrote The River Song?", "who is the writer"] {
+            let response = try await assistant.ask(question, documentFilename: "novel.pdf")
+            #expect(response.answer.answer == "The author is Asha K. Varma.", "\(question)")
+            #expect(response.answer.citations.contains { $0.pageNumber == 2 && $0.quote.hasSuffix("By Asha K. Varma") }, "\(question)")
+            #expect(!response.answer.citations.contains { $0.quote.contains("authority") }, "\(question)")
+        }
+    }
+
+    @Test func titleYearAndPublisher() async throws {
+        let store = try await novelStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+
+        let title = try await assistant.ask("What is the name of this book?", documentFilename: "novel.pdf")
+        #expect(title.answer.answer == "The title page says \u{201C}THE RIVER SONG Book One of The Kalur Tales\u{201D}, by Asha K. Varma.")
+        #expect(title.answer.citations.first?.pageNumber == 2)
+
+        let year = try await assistant.ask("When was this book published?", documentFilename: "novel.pdf")
+        #expect(year.answer.answer == "The year printed in this PDF is 2004.")
+
+        let publisher = try await assistant.ask("Who is the publisher?", documentFilename: "novel.pdf")
+        #expect(publisher.answer.answer == "The publisher is Lotus Books.")
+    }
+
+    @Test func aStoryQuestionWithWroteIsStillAStoryQuestion() async throws {
+        let store = try await novelStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Who wrote the letter?", documentFilename: "novel.pdf")
+        #expect(!response.answer.answer.hasPrefix("The author is"))
+        #expect(response.answer.citations.first?.pageNumber == 5)
+    }
+
+    @Test func noTitlePageSaysSoInsteadOfGuessing() async throws {
+        let store = try await novelStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Who is the author?", documentFilename: "story.pdf")
+        #expect(response.answer == .doesNotSay)
+        #expect(response.note?.contains("do not show the author's name") == true)
+    }
+}

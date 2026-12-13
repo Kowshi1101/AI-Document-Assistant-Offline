@@ -64,6 +64,7 @@ nonisolated enum TextRules {
         "overview", "key", "main", "points", "point", "brief", "briefly", "tl", "dr",
         "tldr", "short", "quick", "document", "pdf", "file", "whole", "entire", "all",
         "page", "pages", "content", "contents", "provide", "write", "show",
+        "book", "books", "novel", "ebook", "story",
     ]
 
     /// The topic of a summary request: "summary of round 1" gives ["round", "1"],
@@ -181,6 +182,44 @@ nonisolated enum TextRules {
         return nil
     }
 
+    private static let authorWords: Set<String> = [
+        "author", "authors", "writer", "writers", "wrote", "written", "authored", "novelist",
+    ]
+
+    /// Words that only point at the book itself ("this book", "the pdf", "its name").
+    private static let bookInfoWords: Set<String> = [
+        "book", "books", "pdf", "document", "file", "novel", "story", "series", "text", "ebook", "volume", "saga",
+        "work", "name", "title", "titled", "called", "real", "original", "actual", "full", "publisher", "publishers",
+        "published", "publication", "release", "released", "year", "first", "edition", "copyright", "whose", "by",
+        "behind", "creator", "created", "s",
+    ]
+
+    /// "Who is the author?", "Who wrote this book?", "What is the name of this
+    /// book?", "When was it published?". Extra words ("Who wrote Game of
+    /// Thrones?" → ["game", "thrones"]) must be on the title page to count.
+    static func bookInfoRequest(_ question: String) -> (kind: BookInfoKind, extraTerms: [String])? {
+        let words = Set(tokens(question.replacingOccurrences(of: "\u{2019}", with: "'")))
+        let bookNouns: Set<String> = ["book", "books", "pdf", "novel", "document", "file", "series", "ebook", "story"]
+        let kind: BookInfoKind
+        if (words.contains("when") || words.contains("year"))
+            && !words.isDisjoint(with: ["published", "publication", "released", "release", "written", "wrote", "copyright"]) {
+            kind = .year
+        } else if !words.isDisjoint(with: authorWords) || (words.contains("who") && !words.isDisjoint(with: ["creator", "created"]) && !words.isDisjoint(with: bookNouns)) {
+            kind = .author
+        } else if words.contains("publisher") || words.contains("publishers")
+                    || (words.contains("published") && (words.contains("who") || words.contains("which"))) {
+            kind = .publisher
+        } else if words.contains("title") || words.contains("titled")
+                    || (!words.isDisjoint(with: ["name", "called"]) && !words.isDisjoint(with: bookNouns))
+                    || (words.contains("book") && !words.isDisjoint(with: ["which", "what"]) && words.count <= 5) {
+            kind = .title
+        } else {
+            return nil
+        }
+        let extra = subjectTerms(question).filter { !authorWords.contains($0) && !bookInfoWords.contains($0) }
+        return (kind, extra)
+    }
+
     /// "What questions can I ask?", "important questions", "quiz me".
     static func isPracticeQuestionRequest(_ question: String) -> Bool {
         let lowered = normalise(question).replacingOccurrences(of: "\u{2019}", with: "'")
@@ -259,8 +298,27 @@ nonisolated enum TextRules {
         let words = Set(tokens(pageText))
         return terms.allSatisfy { term in
             if term.allSatisfy(\.isNumber) { return words.contains(term) }
-            return words.contains { $0.hasPrefix(term) }
+            return words.contains { isForm($0, of: term) }
         }
+    }
+
+    /// Endings that keep a word's meaning: "shop" → "shops", "close" → "closing".
+    private static let wordEndings: Set<String> = [
+        "", "s", "es", "ed", "d", "ing", "er", "ers", "est", "ly", "al", "ion", "ions", "ies", "ied", "y",
+        "ment", "ments", "ness", "ful", "ic", "ical", "ist", "ists", "ism", "n", "en",
+    ]
+
+    /// True when `word` is `term` or a simple form of it. "authority" is not a
+    /// form of "author", so a question about the author does not match it.
+    static func isForm(_ word: String, of term: String) -> Bool {
+        if word == term { return true }
+        if word.hasPrefix(term) { return wordEndings.contains(String(word.dropFirst(term.count))) }
+        // "close" → "closing", "city" → "cities".
+        if term.count > 3, let last = term.last, last == "e" || last == "y" {
+            let stem = term.dropLast()
+            if word.hasPrefix(stem) { return wordEndings.contains(String(word.dropFirst(stem.count))) }
+        }
+        return false
     }
 
     /// FTS5 MATCH expression with prefix terms, e.g. `"floor"* AND "gray"*`.

@@ -95,6 +95,24 @@ nonisolated final class DocumentAssistant: Sendable {
             return response
         }
 
+        // "Who is the author?": the title and copyright pages, not a word search
+        // (a title page says "By George R.R. Martin"; the story says "authority").
+        if let request = TextRules.bookInfoRequest(question) {
+            progress?("Checking the title and copyright pages…")
+            let finder = BookInfoFinder(store: store)
+            if let found = try await finder.find(request.kind, extraTerms: request.extraTerms, documentFilename: documentFilename) {
+                let checked = try await revalidatedAgainstStore(found)
+                if checked != .doesNotSay {
+                    return try await finish(question, checked, engine: .extractive, documentFilename: documentFilename)
+                }
+            }
+            if request.extraTerms.isEmpty {
+                var response = try await finish(question, .doesNotSay, engine: .none, documentFilename: documentFilename)
+                response.note = BookInfoFinder.notFoundNote(request.kind)
+                return response
+            }
+        }
+
         let modelReady = modelStatus().isAvailable
 
         // "What questions can I ask?": exam questions from the whole PDF.
