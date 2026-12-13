@@ -111,6 +111,10 @@ nonisolated enum TextRules {
         for polite in ["please ", "pls ", "can you ", "could you ", "kindly "] where text.hasPrefix(polite) {
             text.removeFirst(polite.count)
         }
+        // "Who's Ned Stark?" is "Who is Ned Stark?".
+        for (short, full) in [("who's ", "who is "), ("whos ", "who is "), ("who're ", "who are ")] where text.hasPrefix(short) {
+            text = full + text.dropFirst(short.count)
+        }
 
         var subject: String?
         if let leadIn = topicLeadIns.first(where: { text.hasPrefix($0) }) {

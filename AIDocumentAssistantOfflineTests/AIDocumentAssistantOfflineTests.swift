@@ -959,3 +959,30 @@ struct BookInfoTests {
         #expect(response.note?.contains("do not show the author's name") == true)
     }
 }
+
+struct FullNameTopicTests {
+    @Test func whosAndFullNamesFollowTheFirstName() async throws {
+        #expect(TextRules.topicTerms("Who\u{2019}s ned stark?") == ["ned", "stark"])
+        #expect(TextRules.topicTerms("whos Ravi") == ["ravi"])
+
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "family.pdf", pages: [
+            page(1, "Ravi Kumar is a teacher in Kalur. Sita Kumar is his sister."),
+            page(2, "Sita Kumar sold flowers at the market. She was cruel to the farmers."),
+            page(3, "Ravi saved the school from the flood. He was brave."),
+        ])
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let text = try await assistant.ask("Who's Ravi Kumar?", documentFilename: "family.pdf").answer.answer
+        #expect(text.contains("Ravi Kumar is a teacher in Kalur (p. 1)"))
+        // Page 3 says only "Ravi"; page 2 is about Sita Kumar, not Ravi.
+        #expect(text.contains("Ravi saved the school from the flood (p. 3)"))
+        #expect(!text.contains("flowers") && !text.contains("cruel"))
+        #expect(!text.contains("Not medical advice"))
+    }
+
+    @Test func summaryKeepsOnlySentencesFromTheFacts() {
+        let evidence = "Ravi is a teacher in Kalur. Ravi saved the school from the flood."
+        let summary = TopicProfiler.supportedSentences("Ravi is a teacher in Kalur. He later became king of Rome. Ravi saved the school from the flood.", by: evidence)
+        #expect(summary == "Ravi is a teacher in Kalur. Ravi saved the school from the flood.")
+    }
+}

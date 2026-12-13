@@ -8,6 +8,9 @@ nonisolated struct GeneratedTopicFacts {
 
     @Guide(description: "Facts about the topic that the passages state. Empty if no passage is about the topic.", .maximumCount(8))
     var facts: [GeneratedTopicFact]
+
+    @Guide(description: "Two short sentences in your own words about what the topic does or what happens to the topic in these passages. Use the names in the passages. Empty if no passage is about the topic.")
+    var partSummary: String
 }
 
 @Generable
@@ -27,7 +30,7 @@ nonisolated struct GeneratedTopicFact {
 
 @Generable
 nonisolated struct GeneratedTopicOverview {
-    @Guide(description: "Two or three plain sentences that introduce the topic using only the given facts.")
+    @Guide(description: "A summary of four to six short sentences that uses only the given notes.")
     var overview: String
 }
 
@@ -45,8 +48,13 @@ nonisolated struct FoundationModelTopicEngine: TopicFactGenerating {
         """
 
     static let overviewInstructions = """
-        You introduce a topic from a list of facts taken from a PDF.
-        Write two or three plain sentences. Use only the facts given. Do not add anything else.
+        You write a short summary of one person or topic from notes taken from a PDF.
+        The notes are in page order, from the start of the PDF to the end.
+        Write four to six sentences, each under 25 words: who or what it is, the people it is linked to, \
+        and what happens to it from the start to the end, in that order.
+        Begin with the topic's name. Use the names, places and titles in the notes. Be specific, not poetic.
+        Do not list the notes, do not join them with "and", and do not mention page numbers.
+        Use only the notes. Do not add names, events or knowledge that are not in them.
         """
 
     func facts(topic: String, passages: [EvidencePassage]) async throws -> TopicFactDraft {
@@ -72,7 +80,8 @@ nonisolated struct FoundationModelTopicEngine: TopicFactGenerating {
             kind: response.content.kind,
             facts: response.content.facts.map {
                 .init(category: $0.category, fact: $0.fact, source: $0.source, quote: $0.quote)
-            }
+            },
+            summary: response.content.partSummary
         )
     }
 
@@ -80,12 +89,13 @@ nonisolated struct FoundationModelTopicEngine: TopicFactGenerating {
         let session = LanguageModelSession(model: FoundationModelAnswerEngine.model, instructions: Self.overviewInstructions)
         let list = facts.map { "- \($0)" }.joined(separator: "\n")
         let what = kind.isEmpty ? "" : " (\(kind))"
+        // Plain text, not a guided type: the permissive guardrails apply only to
+        // plain text, and stories have fights and deaths the guided mode refuses.
         let response = try await session.respond(
-            to: "Topic: \(topic)\(what)\n\nFacts:\n\(list)",
-            generating: GeneratedTopicOverview.self,
+            to: "Topic: \(topic)\(what)\n\nNotes:\n\(list)\n\nWrite the summary of \(topic) now, as one paragraph that begins with \"\(topic)\".",
             options: GenerationOptions(sampling: .greedy)
         )
-        return response.content.overview
+        return response.content
     }
 }
 

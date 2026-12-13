@@ -16,12 +16,15 @@ nonisolated struct TopicProfiler: Sendable {
     /// nil when the on-device model is not available.
     let engine: (any TopicFactGenerating)?
 
-    /// Most mention passages read for one answer, spread through the PDF.
-    static let maxSnippets = 40
+    /// Most mention passages read for one answer, spread through the whole
+    /// PDF so every part of the story where the topic appears is covered.
+    static let maxSnippets = 80
     /// Characters of passage text per model call (Apple's model has 4,096 tokens).
     static let batchCharacters = 4_500
     /// Most model calls for facts (each takes a few seconds on the iPhone).
-    static let maxBatches = 5
+    static let maxBatches = 10
+    /// Facts (in page order) the model reads to write the summary paragraph.
+    static let maxSummaryFacts = 36
     static let maxFactsPerHeading = 5
     static let maxSnippetCharacters = 700
 
@@ -35,6 +38,14 @@ nonisolated struct TopicProfiler: Sendable {
         var mention: String { sentences[mentionIndex] }
     }
 
+    /// What happens to the topic in one part of the PDF, written by the model.
+    struct Part: Sendable {
+        let firstPage: Int
+        let lastPage: Int
+        let text: String
+        var pages: String { firstPage == lastPage ? "Page \(firstPage)" : "Pages \(firstPage)–\(lastPage)" }
+    }
+
     struct Profile: Sendable {
         let answer: GroundedAnswer
         let usedModel: Bool
@@ -43,10 +54,19 @@ nonisolated struct TopicProfiler: Sendable {
     // MARK: Building the answer
 
     func profile(terms: [String], documentFilename: String, progress: (@Sendable (String) -> Void)? = nil) async throws -> Profile? {
-        let pages = try await store.search(terms.joined(separator: " "), filename: documentFilename, limit: 20_000, requireAll: true)
+        var pages = try await store.search(terms.joined(separator: " "), filename: documentFilename, limit: 20_000, requireAll: true)
             .filter { TextRules.pageContainsAllTerms($0.text, terms: terms) }
             .sorted { $0.pageNumber < $1.pageNumber }
-        let mentions = Self.snippets(pages, terms: terms)
+        // "Ned Stark": the book mostly says "Ned", and "Stark" alone is Robb,
+        // Arya or Catelyn. So read every page with the first name, and count a
+        // sentence only when it has the first name.
+        let isPersonName = Self.isPersonName(terms, pages: pages)
+        if isPersonName {
+            pages = try await store.search(terms[0], filename: documentFilename, limit: 20_000, requireAll: true)
+                .filter { TextRules.pageContainsAllTerms($0.text, terms: [terms[0]]) }
+                .sorted { $0.pageNumber < $1.pageNumber }
+        }
+        let mentions = Self.snippets(pages, terms: terms, firstNameOnly: isPersonName)
         guard !mentions.isEmpty else { return nil }
 
         let name = Self.displayName(terms, in: mentions)
@@ -54,12 +74,15 @@ nonisolated struct TopicProfiler: Sendable {
         let batches = Self.batches(selected)
 
         var facts: [VerifiedTopicFact] = []
+        var parts: [Part] = []
         var kinds: [String] = []
         var usedModel = false
         for (index, batch) in batches.enumerated() {
             try Task.checkCancellation()
             progress?(batches.count == 1 ? "Reading about \(name)…" : "Reading about \(name): part \(index + 1) of \(batches.count)…")
             var batchFacts: [VerifiedTopicFact] = []
+            var partText = ""
+            let batchEvidence = (batch.map(\.text) + [name]).joined(separator: " ")
             if let engine {
                 do {
                     let draft = try await engine.facts(topic: name, passages: Self.passages(batch))
@@ -68,13 +91,25 @@ nonisolated struct TopicProfiler: Sendable {
                         usedModel = true
                         kinds.append(draft.kind)
                     }
+                    // What happens in this part of the book, checked against its passages.
+                    partText = Self.supportedSentences(draft.summary, by: batchEvidence, about: terms[0])
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
                     // Context, guardrail or other model errors: use the rules for this batch.
                 }
             }
-            let ruleFacts = Self.extractiveFacts(batch, terms: terms)
+            if let engine, partText.isEmpty {
+                // Guided output is refused for fights and deaths; plain text is not.
+                if let text = try? await engine.overview(topic: name, kind: "", facts: batch.map(\.text)) {
+                    partText = TextRules.sentences(Self.supportedSentences(text, by: batchEvidence, about: terms[0])).prefix(2).joined(separator: " ")
+                }
+            }
+            let pageNumbers = batch.map(\.page.pageNumber)
+            if !partText.isEmpty, let first = pageNumbers.min(), let last = pageNumbers.max() {
+                parts.append(Part(firstPage: first, lastPage: last, text: partText))
+            }
+            let ruleFacts = Self.extractiveFacts(batch, terms: terms, firstNameOnly: isPersonName)
             if batchFacts.isEmpty {
                 batchFacts = ruleFacts
             } else {
@@ -86,19 +121,27 @@ nonisolated struct TopicProfiler: Sendable {
             facts.append(contentsOf: batchFacts)
         }
 
-        let grouped = Self.grouped(facts)
-        guard !grouped.isEmpty else { return nil }
         let kind = Self.commonKind(kinds)
+        let grouped = Self.grouped(Self.withoutStrayMedical(facts, kind: kind))
+        guard !grouped.isEmpty else { return nil }
 
         var overview = ""
-        if let engine, usedModel, grouped.count >= 2 {
+        if let engine, parts.count >= 2 {
+            // One paragraph from the part summaries, start to end of the book.
             progress?("Writing the summary of \(name)…")
-            let factLines = grouped.map(\.fact)
+            let notes = parts.map { "\($0.pages): \($0.text)" }
+            if let text = try? await engine.overview(topic: name, kind: kind, facts: notes) {
+                overview = Self.supportedSentences(text, by: (parts.map(\.text) + grouped.map(\.fact) + [name, kind]).joined(separator: " "), about: terms[0])
+            }
+            if TextRules.sentences(overview).count < 2 { overview = parts.map(\.text).joined(separator: " ") }
+        } else if let engine, usedModel, grouped.count >= 2 {
+            progress?("Writing the summary of \(name)…")
+            // Every checked fact from across the book, in page order, so the
+            // summary can follow the story from start to end.
+            let ordered = Self.spread(Self.uniqueFacts(facts).sorted { $0.citation.pageNumber < $1.citation.pageNumber }, count: Self.maxSummaryFacts)
+            let factLines = ordered.map { "p. \($0.citation.pageNumber): \(String($0.fact.prefix(220)))" }
             if let text = try? await engine.overview(topic: name, kind: kind, facts: factLines) {
-                let clean = TextRules.collapseWhitespace(text)
-                if Self.isSupported(clean, by: (factLines + [name, kind]).joined(separator: " "), threshold: 0.75) {
-                    overview = clean
-                }
+                overview = Self.supportedSentences(text, by: (ordered.map(\.fact) + ordered.map(\.citation.quote) + [name, kind]).joined(separator: " "), about: terms[0])
             }
         }
 
@@ -111,7 +154,16 @@ nonisolated struct TopicProfiler: Sendable {
     /// Mention passages in page order. A sentence mentions the topic when it
     /// has every term, or for a name of several words ("Ravi Kumar") any of
     /// them, on a page that has them all. Numbers must always match ("round 1").
-    static func snippets(_ pages: [PageMatch], terms: [String]) -> [Snippet] {
+    /// True for a name of several words that the PDF writes with capitals
+    /// ("Ned Stark", "Ravi Kumar"), not "throat infection" or "round 1".
+    static func isPersonName(_ terms: [String], pages: [PageMatch]) -> Bool {
+        guard terms.count > 1, !terms.contains(where: { $0.contains(where: \.isNumber) }) else { return false }
+        let phrase = terms.map { NSRegularExpression.escapedPattern(for: $0.prefix(1).uppercased() + $0.dropFirst()) }.joined(separator: #"\s+"#)
+        guard let regex = try? NSRegularExpression(pattern: #"\b"# + phrase + #"\b"#) else { return false }
+        return pages.contains { regex.firstMatch(in: $0.text, range: NSRange(location: 0, length: ($0.text as NSString).length)) != nil }
+    }
+
+    static func snippets(_ pages: [PageMatch], terms: [String], firstNameOnly: Bool = false) -> [Snippet] {
         let hasNumber = terms.contains { $0.allSatisfy(\.isNumber) }
         var result: [Snippet] = []
         for page in pages {
@@ -120,7 +172,9 @@ nonisolated struct TopicProfiler: Sendable {
             for (index, sentence) in sentences.enumerated() where index >= next {
                 let mentions = hasNumber
                     ? TextRules.pageContainsAllTerms(sentence, terms: terms)
-                    : terms.contains { TextRules.pageContainsAllTerms(sentence, terms: [$0]) }
+                    : firstNameOnly
+                        ? TextRules.pageContainsAllTerms(sentence, terms: [terms[0]])
+                        : terms.contains { TextRules.pageContainsAllTerms(sentence, terms: [$0]) }
                 guard mentions else { continue }
                 let start = max(next, index - 1)
                 var window: [String] = []
@@ -299,13 +353,14 @@ nonisolated struct TopicProfiler: Sendable {
     /// The mention sentences themselves, plus the sentences after them when
     /// they fit a heading: medical details ("Symptoms include fever.") always,
     /// story details only when they start with a pronoun ("He is her cousin.").
-    static func extractiveFacts(_ batch: [Snippet], terms: [String]) -> [VerifiedTopicFact] {
+    static func extractiveFacts(_ batch: [Snippet], terms: [String], firstNameOnly: Bool = false) -> [VerifiedTopicFact] {
+        let nameTerms = firstNameOnly ? [terms[0]] : terms
         var result: [VerifiedTopicFact] = []
         for snippet in batch {
             for (index, sentence) in snippet.sentences.enumerated() where index >= snippet.mentionIndex {
                 let category = classify(sentence, terms: terms)
                 // A later sentence that names the topic again is a mention too.
-                let namesTopic = terms.contains { !$0.allSatisfy(\.isNumber) && TextRules.pageContainsAllTerms(sentence, terms: [$0]) }
+                let namesTopic = nameTerms.contains { !$0.allSatisfy(\.isNumber) && TextRules.pageContainsAllTerms(sentence, terms: [$0]) }
                 if index > snippet.mentionIndex && !namesTopic {
                     let medical: Set<TopicFactCategory> = [.effects, .symptoms, .treatment, .prevention]
                     let startsWithPronoun = TextRules.tokens(sentence).first.map { pronouns.contains($0) } ?? false
@@ -319,6 +374,42 @@ nonisolated struct TopicProfiler: Sendable {
     }
 
     // MARK: Writing the answer
+
+    /// "Catelyn softened, to see his pain" is not a symptom: medical headings
+    /// are kept only when the PDF gives at least two kinds of medical detail
+    /// (cause, symptoms, treatment, prevention). Otherwise they are story events.
+    static func withoutStrayMedical(_ facts: [VerifiedTopicFact], kind: String = "") -> [VerifiedTopicFact] {
+        let medical: Set<TopicFactCategory> = [.effects, .symptoms, .treatment, .prevention]
+        let isMedicalKind = medicalKinds.contains { kind.contains($0) }
+        let isPersonKind = ["character", "person", "man", "woman", "boy", "girl", "king", "queen", "lord", "lady", "knight", "family", "house"]
+            .contains { kind.split(separator: " ").contains(Substring($0)) }
+        let medicalDetails = Set(facts.map(\.category)).intersection([.symptoms, .treatment, .prevention]).count
+        guard isPersonKind || (!isMedicalKind && medicalDetails < 2) else { return facts }
+        return facts.map { medical.contains($0.category) ? VerifiedTopicFact(category: .actions, fact: $0.fact, citation: $0.citation) : $0 }
+    }
+
+    /// Facts without exact repeats (the same sentence found twice).
+    static func uniqueFacts(_ facts: [VerifiedTopicFact]) -> [VerifiedTopicFact] {
+        var seen = Set<String>()
+        return facts.filter { seen.insert(TextRules.normalise($0.fact)).inserted }
+    }
+
+    /// The model's summary, keeping only sentences whose words come from the
+    /// checked facts: one invented sentence is dropped, not the whole summary.
+    static func supportedSentences(_ text: String, by evidence: String, about topicTerm: String? = nil) -> String {
+        // A run-on sentence ("and he is the one who… and he is the one who…") is
+        // a list in disguise, not a summary.
+        let kept = TextRules.sentences(TextRules.collapseWhitespace(text))
+            .filter { TextRules.tokens($0).count <= 40 && isSupported($0, by: evidence, threshold: 0.65) }
+            // About the topic: names it ("Ned") or goes on about it ("He…"),
+            // not "Robb Stark showed a brooding look."
+            .filter { sentence in
+                guard let topicTerm else { return true }
+                let words = TextRules.tokens(sentence)
+                return words.contains { TextRules.isForm($0, of: topicTerm) } || words.first.map(pronouns.contains) == true
+            }
+        return kept.joined(separator: " ")
+    }
 
     /// Facts in heading order, without near-duplicates, at most
     /// `maxFactsPerHeading` each.
@@ -336,9 +427,9 @@ nonisolated struct TopicProfiler: Sendable {
                     }
                 if duplicate { continue }
                 inCategory.append(fact)
-                if inCategory.count == maxFactsPerHeading { break }
             }
-            kept.append(contentsOf: inCategory)
+            // Points from the start, middle and end of the PDF, not only its first pages.
+            kept.append(contentsOf: spread(inCategory.sorted { $0.citation.pageNumber < $1.citation.pageNumber }, count: maxFactsPerHeading))
         }
         return kept
     }

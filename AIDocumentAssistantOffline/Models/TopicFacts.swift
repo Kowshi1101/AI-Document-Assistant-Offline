@@ -50,6 +50,8 @@ nonisolated struct TopicFactDraft: Sendable {
 
     var kind: String
     var facts: [Fact]
+    /// One or two sentences on what happens to the topic in these passages.
+    var summary: String = ""
 }
 
 /// A fact whose quote was found in the PDF.
