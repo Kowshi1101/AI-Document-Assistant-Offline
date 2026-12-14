@@ -126,5 +126,25 @@ nonisolated protocol QuestionGenerating: Sendable {
     func questions(passages: [EvidencePassage]) async throws -> [QuestionDraft]
 }
 
+/// An unchecked answer to a story question ("Who is the villain?", "What is
+/// the moral?"). `name` must be one of the characters the app found, and the
+/// evidence quotes must be in the story, before any of it is shown.
+nonisolated struct StoryDraft: Sendable {
+    struct Evidence: Sendable {
+        let source: Int
+        let quote: String
+    }
+
+    let name: String
+    let answer: String
+    let evidence: [Evidence]
+}
+
+/// Answers questions about a whole story from chosen sentences of it.
+nonisolated protocol StoryGenerating: Sendable {
+    /// `characters` lists the story's main names and how often each is used.
+    func storyAnswer(question: String, characters: String, passages: [EvidencePassage]) async throws -> StoryDraft
+}
+
 /// Everything the study features need from the on-device model.
-typealias StudyGenerating = TopicFactGenerating & RelationshipGenerating & QuestionGenerating
+typealias StudyGenerating = TopicFactGenerating & RelationshipGenerating & QuestionGenerating & StoryGenerating

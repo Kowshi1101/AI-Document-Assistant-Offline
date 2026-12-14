@@ -95,6 +95,23 @@ nonisolated final class DocumentAssistant: Sendable {
             return response
         }
 
+        // "Who is the villain?", "What is the moral of the story?": a story
+        // rarely uses these words, so they are worked out from the whole story
+        // (who is named most, who does cruel things, the first and last pages).
+        let storyKinds = TextRules.storyQuestionKinds(question)
+        if !storyKinds.isEmpty {
+            progress?("Reading the story…")
+            let ready = modelStatus().isAvailable
+            let analyzer = StoryAnalyzer(store: store, engine: ready ? topicEngine : nil, answerEngine: ready ? modelEngine : nil)
+            if let result = try await analyzer.answer(storyKinds, documentFilename: documentFilename, progress: progress) {
+                let checked = try await revalidatedAgainstStore(result.answer)
+                let engine: AnswerEngineKind = checked == .doesNotSay ? .none : result.usedModel ? .appleFoundationModel : .extractive
+                var response = try await finish(question, checked, engine: engine, documentFilename: documentFilename)
+                response.note = result.note
+                return response
+            }
+        }
+
         // "Who is the author?": the title and copyright pages, not a word search
         // (a title page says "By George R.R. Martin"; the story says "authority").
         if let request = TextRules.bookInfoRequest(question) {

@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import FoundationModels
 import Testing
 import UIKit
 @testable import AIDocumentAssistantOffline
@@ -692,11 +693,13 @@ private struct StubStudyModel: StudyGenerating {
     var overview = ""
     var relationship = RelationshipDraft(kind: .unclear, explanation: "", evidence: [])
     var questions: [QuestionDraft] = []
+    var story = StoryDraft(name: "", answer: "", evidence: [])
 
     func facts(topic: String, passages: [EvidencePassage]) async throws -> TopicFactDraft { facts }
     func overview(topic: String, kind: String, facts: [String]) async throws -> String { overview }
     func relationship(first: String, second: String, passages: [EvidencePassage]) async throws -> RelationshipDraft { relationship }
     func questions(passages: [EvidencePassage]) async throws -> [QuestionDraft] { questions }
+    func storyAnswer(question: String, characters: String, passages: [EvidencePassage]) async throws -> StoryDraft { story }
 }
 
 struct StudyFeatureTests {
@@ -984,5 +987,168 @@ struct FullNameTopicTests {
         let evidence = "Ravi is a teacher in Kalur. Ravi saved the school from the flood."
         let summary = TopicProfiler.supportedSentences("Ravi is a teacher in Kalur. He later became king of Rome. Ravi saved the school from the flood.", by: evidence)
         #expect(summary == "Ravi is a teacher in Kalur. Ravi saved the school from the flood.")
+    }
+}
+
+struct ModelErrorTests {
+    @Test func recognisesModelErrorsByCaseName() {
+        let context = LanguageModelSession.GenerationError.Context(debugDescription: "blocked")
+        let guardrail = LanguageModelSession.GenerationError.guardrailViolation(context)
+        let tooLong = LanguageModelSession.GenerationError.exceededContextWindowSize(context)
+        #expect(ModelErrors.isGuardrail(guardrail))
+        #expect(!ModelErrors.isGuardrail(tooLong))
+        #expect(ModelErrors.isContextTooLong(tooLong))
+        #expect(ModelErrors.caseName(of: guardrail, isOneOf: ["guardrailViolation"]))
+        #expect(!ModelErrors.caseName(of: guardrail, isOneOf: ["refusal"]))
+    }
+
+    @Test func ignoresOtherErrors() {
+        let other = NSError(domain: "refusal", code: 1, userInfo: [NSLocalizedDescriptionKey: "guardrailViolation refusal"])
+        #expect(!ModelErrors.isGuardrail(other))
+        #expect(!ModelErrors.isContextTooLong(other))
+    }
+}
+
+// MARK: - Questions about the whole story (hero, villain, start, end, moral)
+
+/// A made-up fable with a title page and an "About the author" page.
+private func fableStore(_ directory: URL) async throws -> LocalDocumentStore {
+    let store = try await studyStore(directory)
+    try await store.replaceDocument(filename: "fable.pdf", pages: [
+        page(1, "THE GREEDY LANDLORD A Kalur Tale By Asha K. Varma"),
+        page(2, "Ravi was a poor farmer in Kalur. Ravi lived with his mother near the river. Every morning Ravi worked in the rice fields."),
+        page(3, "Vikram was the rich landlord of Kalur. Vikram was greedy and cruel. He took the farmers' rice and threatened to burn Ravi's house."),
+        page(4, "Gopi was Ravi's funny friend. Gopi told jokes and made everyone laugh. Even Ravi laughed at Gopi's silly songs."),
+        page(5, "One night Vikram burned the rice store. Ravi saved the village children from the fire. Ravi was brave and honest."),
+        page(6, "At last the people of Kalur chose Ravi as their leader. Vikram lost his land and left the village. Moral: Honesty and courage win in the end."),
+        page(7, "About the Author Asha K. Varma writes stories for children. She lives in Kalur with her family."),
+    ])
+    try await store.replaceDocument(filename: "kind.pdf", pages: [
+        page(1, "Ravi lived by the river with his sister Meena. Ravi was a gardener. Meena was a teacher in the school."),
+        page(2, "Ravi planted mango trees every spring. Meena helped Ravi water the trees. Ravi gave mangoes to the children."),
+    ])
+    return store
+}
+
+struct StoryQuestionTests {
+    @Test func recognisesStoryQuestions() {
+        #expect(TextRules.storyQuestionKinds("Who is the protagonist and antagonist?") == [.hero, .villain])
+        #expect(TextRules.storyQuestionKinds("who is the villian") == [.villain])
+        #expect(TextRules.storyQuestionKinds("Who is the hero of the story") == [.hero])
+        #expect(TextRules.storyQuestionKinds("Who is the main character?") == [.hero])
+        #expect(TextRules.storyQuestionKinds("Who is the comedian in this story?") == [.comic])
+        #expect(TextRules.storyQuestionKinds("How does the story start?") == [.beginning])
+        #expect(TextRules.storyQuestionKinds("What is the starting of the story") == [.beginning])
+        #expect(TextRules.storyQuestionKinds("What is the ending of the story?") == [.ending])
+        #expect(TextRules.storyQuestionKinds("What happens at the end?") == [.ending])
+        #expect(TextRules.storyQuestionKinds("What is the moral of the story?") == [.moral])
+        #expect(TextRules.storyQuestionKinds("What lesson do we learn from this story?") == [.moral])
+        #expect(TextRules.storyQuestionKinds("What is the starting and ending of the story?") == [.beginning, .ending])
+        for other in ["What time does the shop open?", "Who is Ravi?", "Who wrote this book?", "Summarize this PDF",
+                      "How does chapter 3 end?", "What is lesson 2 about?", "Is there any link between Ravi and Meena?"] {
+            #expect(TextRules.storyQuestionKinds(other).isEmpty, "\(other)")
+        }
+    }
+
+    @Test func findsCharactersButNotPlaces() async throws {
+        let store = try await fableStore(temporaryDirectory())
+        let pages = StoryAnalyzer.storyPages(try await store.allPages(filename: "fable.pdf"))
+        #expect(pages.map(\.pageNumber) == [2, 3, 4, 5, 6])
+        let cast = StoryAnalyzer.characters(in: pages).map(\.name)
+        #expect(cast.prefix(3) == ["Ravi", "Vikram", "Gopi"])
+        #expect(!cast.contains("Kalur"))
+    }
+
+    @Test func heroAndVillainWithoutTheModel() async throws {
+        let store = try await fableStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Who is the protagonist and antagonist?", documentFilename: "fable.pdf")
+        let text = response.answer.answer
+        print("Hero and villain:\n\(text)")
+        #expect(response.engine == .extractive)
+        #expect(text.contains("Hero (main character): Ravi"))
+        #expect(text.contains("Villain (antagonist): Vikram"))
+        #expect(response.answer.citations.contains { $0.quote == "Vikram was greedy and cruel." })
+        #expect(response.note == StoryAnalyzer.workedOutNote)
+    }
+
+    @Test func funnyCharacter() async throws {
+        let store = try await fableStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Who is the comedian in this story?", documentFilename: "fable.pdf")
+        #expect(response.answer.answer.hasPrefix("Funny character (comedian): Gopi"))
+        #expect(response.answer.citations.allSatisfy { $0.pageNumber == 4 })
+    }
+
+    @Test func startAndEndSkipTheTitleAndAuthorPages() async throws {
+        let store = try await fableStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+
+        let start = try await assistant.ask("How does the story start?", documentFilename: "fable.pdf")
+        print("Start:\n\(start.answer.answer)")
+        #expect(start.answer.answer.hasPrefix("How the story begins (pages 2–4):"))
+        #expect(start.answer.citations.first?.quote == "Ravi was a poor farmer in Kalur.")
+
+        let end = try await assistant.ask("What is the ending of the story?", documentFilename: "fable.pdf")
+        print("End:\n\(end.answer.answer)")
+        #expect(end.answer.answer.hasPrefix("How the story ends (pages 4–6):"))
+        #expect(end.answer.citations.last?.pageNumber == 6)
+        #expect(!end.answer.citations.contains { $0.pageNumber == 7 })
+    }
+
+    @Test func moralStatedOrShownByTheEnding() async throws {
+        let store = try await fableStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+
+        let stated = try await assistant.ask("What is the moral of the story?", documentFilename: "fable.pdf")
+        #expect(stated.answer.answer == "Moral of the story: Honesty and courage win in the end.")
+        #expect(stated.answer.citations.first?.pageNumber == 6)
+
+        let shown = try await assistant.ask("What is the moral of the story?", documentFilename: "story.pdf")
+        print("Moral without a stated one:\n\(shown.answer.answer)")
+        #expect(shown.answer.answer.hasPrefix("The story does not state a moral in words."))
+        #expect(shown.answer.citations.contains { $0.pageNumber == 5 })
+    }
+
+    @Test func noVillainIsInvented() async throws {
+        let store = try await fableStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Who is the villain?", documentFilename: "kind.pdf")
+        #expect(response.answer == .doesNotSay)
+        #expect(response.note?.contains("can't name a villain") == true)
+        #expect(response.note?.contains("The main character is Ravi.") == true)
+    }
+
+    @Test func modelPickMustBeACharacterInTheStory() async throws {
+        let store = try await fableStore(temporaryDirectory())
+        let invented = StubStudyModel(story: StoryDraft(
+            name: "The Joker", answer: "The Joker is the villain.",
+            evidence: [.init(source: 1, quote: "The Joker laughed at Gotham.")]
+        ))
+        var assistant = DocumentAssistant(store: store, topicEngine: invented, modelStatus: { .available })
+        var response = try await assistant.ask("Who is the villain?", documentFilename: "fable.pdf")
+        #expect(response.answer.answer.hasPrefix("Villain (antagonist): Vikram"))
+        #expect(!response.answer.answer.contains("Joker"))
+        #expect(response.engine == .extractive)
+
+        let model = StubStudyModel(story: StoryDraft(
+            name: "Vikram", answer: "Vikram is the villain because he is greedy and cruel and burned the rice store.",
+            evidence: [.init(source: 1, quote: "Vikram was greedy and cruel.")]
+        ))
+        assistant = DocumentAssistant(store: store, topicEngine: model, modelStatus: { .available })
+        response = try await assistant.ask("Who is the villain?", documentFilename: "fable.pdf")
+        print("Villain with the model:\n\(response.answer.answer)")
+        #expect(response.engine == .appleFoundationModel)
+        #expect(response.answer.answer.contains("Vikram is the villain because he is greedy and cruel"))
+        #expect(response.answer.citations.map(\.quote) == ["Vikram was greedy and cruel."])
+    }
+
+    @Test func plainTextStoryReplyIsRead() {
+        let passages = [EvidencePassage(source: 1, match: PageMatch(pageID: 1, filename: "f.pdf", pageNumber: 3, excerpt: "", text: "Vikram was greedy and cruel."), prompt: "Vikram was greedy and cruel.")]
+        let draft = FoundationModelTopicEngine.parseStoryText("Name: Vikram\nAnswer: Vikram is the villain.\nQuote 1: Vikram was greedy and cruel.", passages: passages)
+        #expect(draft.name == "Vikram")
+        #expect(draft.answer == "Vikram is the villain.")
+        #expect(draft.evidence.first?.quote == "Vikram was greedy and cruel.")
+        #expect(FoundationModelTopicEngine.parseStoryText("Name: None Answer: No one.", passages: passages).name == "")
     }
 }

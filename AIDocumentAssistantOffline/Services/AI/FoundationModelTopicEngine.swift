@@ -184,3 +184,89 @@ extension FoundationModelTopicEngine: RelationshipGenerating, QuestionGenerating
         return response.content.questions.map { QuestionDraft(question: $0.question, source: $0.source, quote: $0.quote) }
     }
 }
+
+@Generable
+nonisolated struct GeneratedStoryAnswer {
+    @Guide(description: "The character's name exactly as the passages write it, or None when the question is not about one character or no character fits.")
+    var name: String
+
+    @Guide(description: "Two or three plain sentences that answer the question using the passages.")
+    var answer: String
+
+    @Guide(description: "Sentences that show the answer, copied word for word from the passages.", .maximumCount(3))
+    var evidence: [GeneratedEvidence]
+}
+
+nonisolated extension FoundationModelTopicEngine: StoryGenerating {
+    static let storyInstructions = """
+        You answer questions about a story using numbered sentences or passages from it.
+        Stories rarely use words like hero, villain or moral, so work them out from what the characters do.
+        The hero or protagonist is the main character the story follows. The villain or antagonist works against the hero or does cruel or harmful things.
+        The funny character jokes, plays tricks or makes others laugh. The moral is the lesson the story teaches.
+        Use only the passages and the list of characters. Never use outside knowledge or other books.
+        Quote sentences copied word for word from the passages.
+        """
+
+    static let storyPlainFormat = """
+        Reply with a Name line, an Answer line, then a Quote line for each sentence you used, like this example:
+        Name: Ravi
+        Answer: Ravi is the hero. The story follows him from the village to the end.
+        Quote 1: Ravi saved the village children from the fire.
+        """
+
+    func storyAnswer(question: String, characters: String, passages: [EvidencePassage]) async throws -> StoryDraft {
+        do {
+            return try await generateStoryAnswer(question: question, characters: characters, passages: passages)
+        } catch where ModelErrors.isContextTooLong(error) {
+            return try await generateStoryAnswer(question: question, characters: characters, passages: Array(passages.prefix(max(1, passages.count / 2))))
+        }
+    }
+
+    private func generateStoryAnswer(question: String, characters: String, passages: [EvidencePassage]) async throws -> StoryDraft {
+        let passageText = passages
+            .map { "[\($0.source)] PDF page \($0.match.pageNumber)\n\($0.prompt)" }
+            .joined(separator: "\n\n")
+        let cast = characters.isEmpty ? "" : "Characters, with how often the story names them: \(characters)\n\n"
+        let prompt = "Question: \(question)\n\n\(cast)Story passages:\n\(passageText)"
+        do {
+            let session = LanguageModelSession(model: FoundationModelAnswerEngine.model, instructions: Self.storyInstructions)
+            let response = try await session.respond(to: prompt, generating: GeneratedStoryAnswer.self, options: GenerationOptions(sampling: .greedy))
+            return StoryDraft(
+                name: Self.cleanName(response.content.name),
+                answer: response.content.answer,
+                evidence: response.content.evidence.map { .init(source: $0.source, quote: $0.quote) }
+            )
+        } catch where ModelErrors.isGuardrail(error) {
+            // Guided replies use the default guardrails, which can refuse a
+            // story's fights and deaths; plain text uses the permissive ones.
+            let session = LanguageModelSession(model: FoundationModelAnswerEngine.model, instructions: Self.storyInstructions + "\n" + Self.storyPlainFormat)
+            let response = try await session.respond(to: prompt, options: GenerationOptions(sampling: .greedy))
+            return Self.parseStoryText(response.content, passages: passages)
+        }
+    }
+
+    /// Reads "Name: …", "Answer: …" and "Quote 1: …" from a plain-text reply.
+    static func parseStoryText(_ text: String, passages: [EvidencePassage]) -> StoryDraft {
+        let clean = TextRules.collapseWhitespace(text)
+        var name = ""
+        if let regex = try? NSRegularExpression(pattern: #"name\s*:\s*(.+?)\s*(?=answer\s*:|quote\b|$)"#, options: .caseInsensitive),
+           let match = regex.firstMatch(in: clean, range: NSRange(clean.startIndex..., in: clean)),
+           let range = Range(match.range(at: 1), in: clean) {
+            name = String(clean[range])
+        }
+        var rest = clean
+        if let answer = clean.range(of: "answer:", options: .caseInsensitive) { rest = String(clean[answer.lowerBound...]) }
+        let draft = FoundationModelAnswerEngine.parsePlainText(rest, passages: passages)
+        return StoryDraft(
+            name: cleanName(name),
+            answer: draft.answer,
+            evidence: draft.citations.map { .init(source: $0.source, quote: $0.quote) }
+        )
+    }
+
+    /// "None", "No one" and "N/A" mean no character.
+    static func cleanName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: CharacterSet(charactersIn: " .\"'*"))
+        return ["none", "no one", "nobody", "n/a", "unknown", ""].contains(trimmed.lowercased()) ? "" : trimmed
+    }
+}
