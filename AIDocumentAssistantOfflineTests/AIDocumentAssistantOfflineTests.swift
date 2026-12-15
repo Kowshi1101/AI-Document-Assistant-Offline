@@ -1224,3 +1224,172 @@ struct AskFlowTests {
         #expect(viewModel.response?.answer.citations.isEmpty == false)
     }
 }
+
+struct FamilyQuestionTests {
+    /// A made-up saga: story pages, then a character list at the back.
+    private func sagaStore() async throws -> LocalDocumentStore {
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "saga.pdf", pages: [
+            page(1, "Ravi rode home to Kalur in the rain. Ravi's closest friend, Bala, waited at the gate. Bala laughed at the wet horse. Jon Kumar sang by the fire."),
+            page(2, "Lord Eddard Kumar dismounted and his ward Tarun Desai brought the sword. Ned Kumar watched the river. Bala and Ravi fished all day. Jon Kumar was tired. Ravi rode north with his men and fought the bandits at the river crossing."),
+            page(3, "Ravi met Bala at the market. Divya counted the coins. Ned Kumar laughed. Jon Kumar slept. Ravi and Bala went home together. Eddard Kumar was old. Asha and Arjun played. Eddard Kumar slept. Tarun sharpened the blade."),
+            page(4, "HOUSE VARMA The Varmas rule the hills of Kalur. RAVI VARMA, Lord of Kalur, \u{2014}his wife, LADY MEENA, of House Rao, \u{2014}their children: \u{2014}ARJUN, the heir to Kalur, \u{2014}DIVYA, the eldest daughter, \u{2014}his bastard son, KIRAN STONE, a boy of ten, \u{2014}his siblings: \u{2014}SITA, his younger sister, \u{2014}his wife, LALITHA, \u{2014}their son, GOPAL, \u{2014}MOHAN, his elder brother, \u{2014}his household: \u{2014}RAJU, the cook, \u{2014}his daughter, ASHA, Divya\u{2019}s closest friend, Principal houses sworn to Kalur are Rao and Desai."),
+        ])
+        return store
+    }
+
+    @Test func readsTheQuestionsPeopleAsk() {
+        #expect(TextRules.relativeRequest("Who are the sons and daughters of Ned stark ?") == RelativeRequest(person: ["ned", "stark"], relations: [.children]))
+        #expect(TextRules.relativeRequest("Who is Ned Stark's wife?") == RelativeRequest(person: ["ned", "stark"], relations: [.spouse]))
+        #expect(TextRules.relativeRequest("Who are the close circle friends of Jon Snow?") == RelativeRequest(person: ["jon", "snow"], relations: [.friends]))
+        #expect(TextRules.relativeRequest("Who are Ravi\u{2019}s cousins and lovers?") == RelativeRequest(person: ["ravi"], relations: [.cousins, .lovers]))
+        #expect(TextRules.relativeRequest("Does Arya have any sisters?") == RelativeRequest(person: ["arya"], relations: [.siblings]))
+        #expect(TextRules.relativeRequest("Who are the wards of Lord Eddard Stark?") == RelativeRequest(person: ["eddard", "stark"], relations: [.wards]))
+        #expect(TextRules.relativeRequest("Are Ravi and Meena cousins?") == nil)
+        #expect(TextRules.relativeRequest("Is Ravi Meena's cousin?") == nil)
+        #expect(TextRules.relativeRequest("Who is Ravi?") == nil)
+        #expect(TextRules.relativeRequest("What is the floor color?") == nil)
+    }
+
+    @Test func fixesANameSpeechSpelledTheEverydayWay() {
+        let index = NameIndex(texts: ["Jon Kumar sang. Jon smiled. Jon slept. Joan waved."])
+        #expect(index.correction(for: "john") == "jon")
+        #expect(index.correction(for: "jon") == nil)
+        #expect(index.correction(for: "river") == nil)
+    }
+
+    @Test func findsANicknameUsedForTheSamePerson() {
+        let index = NameIndex(texts: ["Lord Eddard Kumar rode. Eddard Kumar slept. Eddard smiled. Ned Kumar laughed. Ned Kumar ate. Ned ran."])
+        #expect(index.otherNames(first: "ned", surname: "kumar") == ["eddard"])
+        #expect(NameIndex.sameFirstName("ned", "eddard"))
+        #expect(!NameIndex.sameFirstName("ned", "ravi"))
+    }
+
+    @Test func listsChildrenFromTheCharacterList() async throws {
+        let assistant = DocumentAssistant(store: try await sagaStore(), modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Who are the sons and daughters of Ravi Varma?", documentFilename: "saga.pdf")
+        let text = response.answer.answer
+        #expect(text.contains("Sons and daughters: Arjun, Divya (eldest daughter) and Kiran Stone (bastard son)"))
+        #expect(response.answer.citations.contains { $0.quote == "his bastard son, KIRAN STONE, a boy of ten" && $0.pageNumber == 4 })
+    }
+
+    @Test func siblingsSkipTheirOwnFamilies() async throws {
+        let assistant = DocumentAssistant(store: try await sagaStore(), modelStatus: { .unsupported("test") })
+        let text = try await assistant.ask("Who are Ravi Varma's brothers and sisters?", documentFilename: "saga.pdf").answer.answer
+        #expect(text.contains("Sita (younger sister)"))
+        #expect(text.contains("Mohan (elder brother)"))
+        #expect(!text.contains("Gopal") && !text.contains("Lalitha") && !text.contains("Raju"))
+    }
+
+    @Test func readsTheListBackwardsForParents() async throws {
+        let assistant = DocumentAssistant(store: try await sagaStore(), modelStatus: { .unsupported("test") })
+        let text = try await assistant.ask("Who is Divya's mother?", documentFilename: "saga.pdf").answer.answer
+        #expect(text.contains("Father and mother: Ravi Varma and Lady Meena"))
+        let bastard = try await assistant.ask("Who is Kiran Stone's father?", documentFilename: "saga.pdf").answer.answer
+        #expect(bastard.contains("Ravi Varma") && !bastard.contains("Meena"))
+    }
+
+    @Test func readsStorySentencesAndNicknames() async throws {
+        let assistant = DocumentAssistant(store: try await sagaStore(), modelStatus: { .unsupported("test") })
+        let wards = try await assistant.ask("Who are the wards of Ned Kumar?", documentFilename: "saga.pdf")
+        #expect(wards.answer.answer.contains("Wards: Tarun Desai"))
+        #expect(wards.note?.contains("Eddard") == true)
+        let friend = try await assistant.ask("Who is Ravi's closest friend?", documentFilename: "saga.pdf").answer.answer
+        #expect(friend.contains("Friends: Bala"))
+        let listFriend = try await assistant.ask("Who are Divya's friends?", documentFilename: "saga.pdf").answer.answer
+        #expect(listFriend.contains("Asha"))
+    }
+
+    @Test func saysWhenTheBookNeverNamesThem() async throws {
+        let assistant = DocumentAssistant(store: try await sagaStore(), modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Who are Arjun's cousins?", documentFilename: "saga.pdf")
+        #expect(response.answer == .doesNotSay)
+        #expect(response.note?.contains("never names their cousins") == true)
+    }
+
+    @Test func aWordThatIsNotANameIsAnsweredTheUsualWay() async throws {
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "eggs.pdf", pages: [page(1, "The dragons hatched at dawn. She was called the mother of dragons by the riders.")])
+        let request = try #require(TextRules.relativeRequest("Who is the mother of dragons?"))
+        #expect(try await RelativeFinder(store: store).find(request, documentFilename: "eggs.pdf") == nil)
+    }
+
+    @Test func misspeltNameStillFindsTheCharacter() async throws {
+        let assistant = DocumentAssistant(store: try await sagaStore(), modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Who's John Kumar?", documentFilename: "saga.pdf")
+        #expect(response.answer != .doesNotSay)
+        #expect(response.note?.contains("\u{201C}Jon\u{201D}") == true)
+        #expect(!response.answer.answer.contains("Not medical advice"))
+    }
+
+    @Test func greetingGetsAHelloNotAPassage() async throws {
+        let assistant = DocumentAssistant(store: try await sagaStore(), modelStatus: { .unsupported("test") })
+        let response = try await assistant.ask("Hi", documentFilename: "saga.pdf")
+        #expect(response.answer.answer == DocumentAssistant.greetingReply)
+        #expect(response.answer.citations.isEmpty)
+        #expect(TextRules.isGreeting("Good morning"))
+        #expect(!TextRules.isGreeting("Who is Ravi?"))
+    }
+}
+
+struct CharacterCardTests {
+    private func store(_ texts: [String]) async throws -> LocalDocumentStore {
+        let store = try LocalDocumentStore(directory: temporaryDirectory())
+        try await store.replaceDocument(filename: "book.pdf", pages: texts.enumerated().map { page($0.offset + 1, $0.element) })
+        return store
+    }
+
+    @Test func whoIsGivesWhoFamilyCompanyAndMoments() async throws {
+        let store = try await store([
+            "Ravi rode home to Kalur in the rain. Ravi\u{2019}s closest friend, Bala, waited at the gate. Bala laughed at the wet horse.",
+            "Bala and Ravi fished all day. Ravi rode north with his men and fought the bandits at the river crossing.",
+            "Ravi met Bala at the market. Ravi and Bala went home together. Arjun slept. Divya sang.",
+            "HOUSE VARMA The Varmas rule the hills. RAVI VARMA, Lord of Kalur, \u{2014}his wife, LADY MEENA, of House Rao, \u{2014}their children: \u{2014}ARJUN, the heir to Kalur, \u{2014}DIVYA, the eldest daughter, \u{2014}his household: \u{2014}RAJU, the cook, \u{2014}GOPAL, a guard, Principal houses sworn to Kalur are Rao.",
+        ])
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let text = try await assistant.ask("Who is Ravi Varma?", documentFilename: "book.pdf").answer.answer
+        #expect(text.hasPrefix("Ravi Varma (character)"))
+        #expect(text.contains("Who\n• Lord of Kalur (p. 4)"))
+        #expect(text.contains("• Wife or husband: Lady Meena"))
+        #expect(text.contains("• Sons and daughters: Arjun and Divya (eldest daughter)"))
+        #expect(text.contains("Often with\n• Bala"))
+        #expect(text.contains("In the story\n• Ravi rode north with his men and fought the bandits at the river crossing. (p. 2)"))
+        #expect(!text.contains("Raju"))
+    }
+
+    @Test func aBareFirstNameMeansThePersonUsuallyCalledThat() async throws {
+        let store = try await store([
+            "Jon Snow climbed the wall. Jon laughed. Jon ran to the gate. Jon slept by the fire.",
+            "Jon Snow found a wolf pup. Jon named it Ghost. Jon fed it.",
+            "Lord Jon Arryn was the Hand of the King. Jon Arryn died in the summer.",
+            "Jon Arryn had served the king for years.",
+        ])
+        let pages = try await store.pagesForDocument(filename: "book.pdf")
+        let index = NameIndex(pages: pages)
+        let choice = try #require(CharacterProfiler.likelySurname(of: "jon", pages: pages, index: index, listed: [["jon", "arryn"]]))
+        #expect(choice.surname == "snow")
+        #expect(choice.others == ["arryn"])
+        // Without a character list naming him, another surname may just be a byname.
+        #expect(CharacterProfiler.likelySurname(of: "jon", pages: pages, index: index)?.others == [])
+    }
+
+    @Test func findsTheShortNameTheBookUsesMost() async throws {
+        let store = try await store([
+            "Daenerys sat up. Dany rode east. Dany smiled.",
+            "Daenerys Targaryen woke. Dany ate. Dany slept.",
+            "Daenerys watched the sea. Dany wept.",
+            "Daniel the baker sold bread.",
+        ])
+        let pages = try await store.pagesForDocument(filename: "book.pdf")
+        let index = NameIndex(pages: pages)
+        #expect(CharacterProfiler.sameNameForms(of: "daenerys", pages: pages, index: index) == ["dany"])
+        #expect(CharacterProfiler.sameNameForms(of: "daniel", pages: pages, index: index).isEmpty)
+    }
+
+    @Test func placesAndThingsStillGetTheTopicAnswer() async throws {
+        let store = try await store(["Winterfell is cold. The walls of Winterfell are grey. Snow fell on Winterfell. They rode to Winterfell."])
+        let profiler = CharacterProfiler(store: store, engine: nil)
+        #expect(try await profiler.profile(terms: ["winterfell"], documentFilename: "book.pdf") == nil)
+        #expect(try await profiler.profile(terms: ["walls"], documentFilename: "book.pdf") == nil)
+    }
+}

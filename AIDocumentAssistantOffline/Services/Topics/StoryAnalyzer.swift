@@ -648,7 +648,7 @@ nonisolated struct StoryAnalyzer: Sendable {
 
     // MARK: Characters
 
-    private static let notNames: Set<String> = [
+    static let notNames: Set<String> = [
         "The", "This", "That", "These", "Those", "They", "There", "Then", "Their", "Them", "When", "What", "Where",
         "Which", "While", "Who", "Whom", "Whose", "Why", "How", "And", "But", "For", "With", "From", "Into", "Upon",
         "Over", "Under", "After", "Before", "Without", "About", "Through", "Because", "Although", "Though", "Since",

@@ -121,7 +121,13 @@ nonisolated struct TopicProfiler: Sendable {
             facts.append(contentsOf: batchFacts)
         }
 
-        let kind = Self.commonKind(kinds)
+        var kind = Self.commonKind(kinds)
+        // Without the model there is no kind; a name written with capitals
+        // ("Jon Snow", "Tyrion") is a character, so "Pain lanced through him"
+        // is a story event, not a symptom.
+        if kind.isEmpty && (isPersonName || (terms.count == 1 && Self.looksLikeName(terms[0], pages: pages))) {
+            kind = "character"
+        }
         let grouped = Self.grouped(Self.withoutStrayMedical(facts, kind: kind))
         guard !grouped.isEmpty else { return nil }
 
@@ -161,6 +167,12 @@ nonisolated struct TopicProfiler: Sendable {
         let phrase = terms.map { NSRegularExpression.escapedPattern(for: $0.prefix(1).uppercased() + $0.dropFirst()) }.joined(separator: #"\s+"#)
         guard let regex = try? NSRegularExpression(pattern: #"\b"# + phrase + #"\b"#) else { return false }
         return pages.contains { regex.firstMatch(in: $0.text, range: NSRange(location: 0, length: ($0.text as NSString).length)) != nil }
+    }
+
+    /// One word the PDF writes like a name: "Tyrion", not "malaria" or "Winterfell".
+    static func looksLikeName(_ term: String, pages: [PageMatch]) -> Bool {
+        let index = NameIndex(pages: pages)
+        return index.isName(term, minimum: 3) && !index.isMostlyPlaceOrSurname(term)
     }
 
     static func snippets(_ pages: [PageMatch], terms: [String], firstNameOnly: Bool = false) -> [Snippet] {

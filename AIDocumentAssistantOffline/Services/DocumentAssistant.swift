@@ -83,6 +83,12 @@ nonisolated final class DocumentAssistant: Sendable {
         let question = rawQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { throw AssistantError.emptyQuestion }
 
+        // "Hi" is not a question about the PDF: a random passage is no answer.
+        if TextRules.isGreeting(question) {
+            let hello = GroundedAnswer(answer: Self.greetingReply, citations: [])
+            return try await finish(question, hello, engine: .none, documentFilename: documentFilename)
+        }
+
         // Results tables (roll number → score → rank) are answered exactly from
         // their rows: a page of 50 rows has no sentences for a model to quote,
         // and counting needs every page, not the best few.
@@ -145,29 +151,69 @@ nonisolated final class DocumentAssistant: Sendable {
         }
 
         // "Is there any link between Ravi and Meena?"
-        if let pair = TextRules.relationshipPair(question) {
+        if var pair = TextRules.relationshipPair(question) {
             progress?("Looking for passages with both…")
+            var spelling: String?
+            if let fixed = try await spellingFixed(pair.first + pair.second, documentFilename: documentFilename) {
+                pair = (Array(fixed.terms.prefix(pair.first.count)), Array(fixed.terms.dropFirst(pair.first.count)))
+                spelling = RelativeFinder.spellingNote(fixed.changes)
+            }
             let finder = RelationshipFinder(store: store, engine: modelReady ? topicEngine : nil)
             if let finding = try await finder.find(first: pair.first, second: pair.second, documentFilename: documentFilename) {
                 let checked = try await revalidatedAgainstStore(finding.answer)
                 if checked != .doesNotSay {
-                    return try await finish(question, checked, engine: finding.usedModel ? .appleFoundationModel : .extractive, documentFilename: documentFilename)
+                    var response = try await finish(question, checked, engine: finding.usedModel ? .appleFoundationModel : .extractive, documentFilename: documentFilename)
+                    response.note = spelling
+                    return response
                 }
             }
             return try await notFound(question, documentFilename: documentFilename, terms: pair.first + pair.second)
         }
 
+        // "Who are the sons and daughters of Ned Stark?", "Who is Catelyn's
+        // father?": the book's character list and the lines that name them.
+        if let request = TextRules.relativeRequest(question) {
+            progress?("Looking for the family and friends…")
+            if let finding = try await RelativeFinder(store: store).find(request, documentFilename: documentFilename) {
+                let checked = try await revalidatedAgainstStore(finding.answer)
+                var response = try await finish(question, checked, engine: checked == .doesNotSay ? .none : .extractive, documentFilename: documentFilename)
+                response.note = finding.note
+                return response
+            }
+        }
+
         // "Who is Ravi?", "Tell me about Streptococcus": every mention, grouped
         // under headings. Falls through to a normal answer when no sentence
         // mentions the topic.
-        if let terms = TextRules.topicTerms(question) {
+        if var terms = TextRules.topicTerms(question) {
             progress?("Finding every mention in this PDF…")
+            // "Who's John Snow?" when the book says "Jon": speech input often
+            // spells a name the everyday way.
+            var spelling: String?
+            if let fixed = try await spellingFixed(terms, documentFilename: documentFilename) {
+                terms = fixed.terms
+                spelling = RelativeFinder.spellingNote(fixed.changes)
+            }
+            // "Who is Arya Stark?": who they are, family, who they are with and
+            // key moments, not a pile of scenes.
+            let characters = CharacterProfiler(store: store, engine: modelReady ? topicEngine : nil)
+            if let card = try await characters.profile(terms: terms, documentFilename: documentFilename, progress: progress) {
+                let checked = try await revalidatedAgainstStore(card.answer)
+                if checked != .doesNotSay {
+                    var response = try await finish(question, checked, engine: card.usedModel ? .appleFoundationModel : .extractive, documentFilename: documentFilename)
+                    let notes = [spelling, card.note].compactMap { $0 }
+                    response.note = notes.isEmpty ? nil : notes.joined(separator: " ")
+                    return response
+                }
+            }
             let profiler = TopicProfiler(store: store, engine: modelReady ? topicEngine : nil)
             if let profile = try await profiler.profile(terms: terms, documentFilename: documentFilename, progress: progress) {
                 let checked = try await revalidatedAgainstStore(profile.answer)
                 if checked != .doesNotSay {
                     let engine: AnswerEngineKind = profile.usedModel ? .appleFoundationModel : .extractive
-                    return try await finish(question, checked, engine: engine, documentFilename: documentFilename)
+                    var response = try await finish(question, checked, engine: engine, documentFilename: documentFilename)
+                    response.note = spelling
+                    return response
                 }
             }
         }
@@ -203,6 +249,23 @@ nonisolated final class DocumentAssistant: Sendable {
         let answer = try await revalidatedAgainstStore(grounded)
         if answer == .doesNotSay { return try await notFound(question, documentFilename: documentFilename) }
         return try await finish(question, answer, engine: engine, documentFilename: documentFilename)
+    }
+
+    static let greetingReply = "Hi! Ask me anything about this PDF, for example \u{201C}Who is the main character?\u{201D}, \u{201C}Who are Ravi\u{2019}s friends?\u{201D} or \u{201C}Summarize this PDF\u{201D}."
+
+    /// Names the PDF never uses, swapped for the name one letter away that it
+    /// does use ("john" → "jon"). Nil when every term is in the PDF.
+    private func spellingFixed(_ terms: [String], documentFilename: String) async throws -> (terms: [String], changes: [(from: String, to: String)])? {
+        var missing = false
+        for term in terms where term.count >= 3 {
+            if try await store.search(term, filename: documentFilename, limit: 1, requireAll: true).isEmpty {
+                missing = true
+                break
+            }
+        }
+        guard missing else { return nil }
+        let index = NameIndex(pages: try await store.pagesForDocument(filename: documentFilename))
+        return index.corrected(terms)
     }
 
     /// "The document does not say.", plus a note on why: which words of the
