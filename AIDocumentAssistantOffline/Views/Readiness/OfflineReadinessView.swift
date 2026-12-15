@@ -73,6 +73,10 @@ struct OfflineReadinessView: View {
                         }
                     }
                 }
+
+                Section("About DocMate") {
+                    LabeledContent("Version", value: Self.appVersion)
+                }
             }
             .navigationTitle("Offline readiness")
             .navigationBarTitleDisplayMode(.inline)
@@ -93,6 +97,14 @@ struct OfflineReadinessView: View {
             }
             .task { await appState.refreshReadiness() }
         }
+    }
+
+    /// "1.0 (1)": the App Store version, then the build number.
+    static var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(version) (\(build))"
     }
 
     private var overallDetail: String {
