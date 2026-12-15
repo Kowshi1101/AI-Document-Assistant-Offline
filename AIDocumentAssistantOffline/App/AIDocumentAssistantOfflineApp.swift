@@ -11,6 +11,7 @@ import SwiftUI
 struct AIDocumentAssistantOfflineApp: App {
     @State private var appState: AppState
     @State private var homeViewModel: HomeViewModel
+    @State private var showSplash = true
 
     init() {
         let appState = AppState()
@@ -20,8 +21,15 @@ struct AIDocumentAssistantOfflineApp: App {
 
     var body: some Scene {
         WindowGroup {
-            HomeView(viewModel: homeViewModel)
-                .environment(appState)
+            ZStack {
+                HomeView(viewModel: homeViewModel)
+                    .environment(appState)
+
+                if showSplash {
+                    SplashView { showSplash = false }
+                        .zIndex(1)
+                }
+            }
         }
     }
 }
