@@ -1160,3 +1160,52 @@ struct SpeechInputTests {
         #expect(SpeechInput.joined("moral of the story", "") == "moral of the story")
     }
 }
+
+struct VoiceLevelTests {
+    @Test func silenceIsZeroAndLoudIsNearOne() {
+        let silence = [Float](repeating: 0, count: 512)
+        let loud = (0..<512).map { Float(sin(Double($0) / 8)) }
+        silence.withUnsafeBufferPointer { #expect(SpeechRecording.loudness(of: $0) == 0) }
+        loud.withUnsafeBufferPointer { #expect(SpeechRecording.loudness(of: $0) > 0.9) }
+    }
+
+    @Test func levelRisesFastAndFallsSlowly() {
+        let up = SpeechInput.smoothed(0, 1)
+        let down = SpeechInput.smoothed(1, 0)
+        #expect(up >= 0.7)
+        #expect(down >= 0.7)
+    }
+}
+
+struct TranscriptTests {
+    /// The recogniser forgets the first sentence after a pause.
+    @Test func keepsTheFirstSentenceWhenTheRecogniserStartsAgain() {
+        var transcript = Transcript()
+        _ = transcript.add("What's")
+        _ = transcript.add("What's the time")
+        _ = transcript.add("What's the time now?")
+        _ = transcript.add("Is it")
+        let text = transcript.add("Is it evening or morning?")
+        #expect(text == "What's the time now? Is it evening or morning?")
+    }
+
+    @Test func keepsSentencesWhenThePauseIsReported() {
+        var transcript = Transcript()
+        _ = transcript.add("Who is the hero")
+        _ = transcript.add("Who is the hero?", sentenceEnded: true)
+        _ = transcript.add("Who")
+        #expect(transcript.add("Who is the villain?") == "Who is the hero? Who is the villain?")
+    }
+
+    @Test func doesNotRepeatASentenceTheRecogniserSendsAgain() {
+        var transcript = Transcript()
+        _ = transcript.add("What's the time now?", sentenceEnded: true)
+        #expect(transcript.add("What's the time now? Is it evening") == "What's the time now? Is it evening")
+    }
+
+    @Test func correctionsToTheSameSentenceReplaceIt() {
+        var transcript = Transcript()
+        _ = transcript.add("Who is the villain of the story or")
+        #expect(transcript.add("Who is the villain of the story?") == "Who is the villain of the story?")
+    }
+}

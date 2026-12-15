@@ -2,15 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Show the app's Documents folder in the Files app (On My iPhone › DocMate) and in Finder. -->
 	<key>UIFileSharingEnabled</key>
 	<true/>
-	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
-	<!-- Shown the first time the mic button is tapped. -->
-	<key>NSMicrophoneUsageDescription</key>
-	<string>DocMate uses the microphone so you can speak your question instead of typing it.</string>
-	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>DocMate turns your spoken question into text on this iPhone. Your voice is not sent anywhere.</string>
 </dict>
 </plist>

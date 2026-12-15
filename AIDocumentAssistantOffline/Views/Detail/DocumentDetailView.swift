@@ -23,8 +23,10 @@ struct DocumentDetailView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                HStack {
-                    TextField("Search or ask about this PDF", text: $viewModel.query)
+                HStack(alignment: .center, spacing: 12) {
+                    // Grows to show a long spoken question in full.
+                    TextField("Search or ask about this PDF", text: $viewModel.query, axis: .vertical)
+                        .lineLimit(1...5)
                         .textFieldStyle(.roundedBorder)
                         .disabled(viewModel.isBusy)
                         .submitLabel(.search)
@@ -32,29 +34,26 @@ struct DocumentDetailView: View {
                             speech.stop()
                             Task { await viewModel.search() }
                         }
-                    Button(speech.isListening ? "Stop listening" : "Speak your question",
-                           systemImage: speech.isListening ? "stop.circle.fill" : "mic.fill") {
+                        .onChange(of: viewModel.query) { _, text in
+                            // If Return types a new line instead (pasted text, older iOS), treat it as Search.
+                            guard text.contains("\n") else { return }
+                            viewModel.query = text.replacingOccurrences(of: "\n", with: " ")
+                                .trimmingCharacters(in: .whitespaces)
+                            speech.stop()
+                            Task { await viewModel.search() }
+                        }
+                    MicButton(isListening: speech.isListening, level: speech.level) {
                         Task {
                             await speech.toggle(currentText: viewModel.query) { viewModel.query = $0 }
                         }
                     }
-                    .labelStyle(.iconOnly)
-                    .font(.title3)
-                    .foregroundStyle(speech.isListening ? Color.red : Color.accentColor)
-                    .symbolEffect(.pulse, isActive: speech.isListening)
                     .disabled(viewModel.isBusy)
-                    Button("Search", systemImage: "magnifyingglass") {
-                        speech.stop()
-                        Task { await viewModel.search() }
-                    }
-                    .labelStyle(.iconOnly)
-                    .disabled(!viewModel.canSubmit)
+                    .sensoryFeedback(speech.isListening ? .start : .stop, trigger: speech.isListening)
                 }
 
                 if speech.isListening {
-                    Label("Listening… speak your question, then tap the red button.", systemImage: "waveform")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    ListeningPanel(levels: speech.levels)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 } else if let message = speech.message {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(message)
@@ -110,6 +109,7 @@ struct DocumentDetailView: View {
                 }
             }
             .padding()
+            .animation(.spring(duration: 0.4, bounce: 0.2), value: speech.isListening)
         }
         .navigationTitle("PDF Assistant")
         .navigationBarTitleDisplayMode(.inline)
