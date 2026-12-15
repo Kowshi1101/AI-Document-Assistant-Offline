@@ -1,36 +1,35 @@
 import SwiftUI
 
-/// Shows whether answers come from Apple's on-device model or the extractive
-/// engine; tapping opens the offline readiness check.
-struct ModelStatusCard: View {
+/// A small chip at the top of the home screen: green when Apple's on-device
+/// model answers, orange when answers quote the PDF directly. Tapping opens
+/// the offline readiness check.
+struct ModelStatusChip: View {
     let status: OnDeviceModelStatus
     let isNetworkConnected: Bool
     let action: () -> Void
 
+    private var color: Color { status.isAvailable ? .green : .orange }
+
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: status.isAvailable ? "cpu.fill" : "text.quote")
-                    .font(.title3)
-                    .foregroundStyle(status.isAvailable ? Color.green : Color.orange)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(status.isAvailable ? "On-device AI ready" : "Offline answers: extractive mode")
-                        .font(.subheadline.weight(.semibold))
-                    Text(isNetworkConnected
-                         ? "Works without internet. Tap for the offline readiness check."
-                         : "No network connection: everything still runs on this iPhone.")
-                        .font(.caption)
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 8, height: 8)
+                    .shadow(color: color.opacity(0.6), radius: 3)
+                Text(status.isAvailable ? "AI ready" : "Basic mode")
+                    .font(.footnote.weight(.semibold))
+                if !isNetworkConnected {
+                    Image(systemName: "airplane")
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.leading)
                 }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
             }
-            .padding(12)
-            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+            .padding(.horizontal, 4)
         }
-        .buttonStyle(.plain)
+        .accessibilityLabel(status.isAvailable
+                            ? "On-device AI ready. Works without internet."
+                            : "Basic mode: answers quote the PDF directly.")
+        .accessibilityHint("Opens the offline readiness check.")
     }
 }

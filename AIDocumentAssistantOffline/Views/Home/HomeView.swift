@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Home screen: model status, PDF cards, + (Add PDF) and History.
+/// Home screen: AI status chip, PDF cards (or a tap-to-add card when empty), + (Add PDF) and History.
 struct HomeView: View {
     @Environment(AppState.self) private var appState
     @State private var viewModel: HomeViewModel
@@ -17,56 +17,73 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    ModelStatusCard(status: appState.modelStatus, isNetworkConnected: appState.isNetworkConnected) {
-                        showingReadiness = true
-                    }
+                VStack(alignment: .leading, spacing: 20) {
+                    Text("Ask your PDFs anything, even offline.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, -8)
 
                     if viewModel.isIndexing {
-                        ProgressView(viewModel.statusMessage)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        HStack(spacing: 12) {
+                            ProgressView()
+                            Text(viewModel.statusMessage)
+                                .font(.subheadline)
+                                .lineLimit(2)
+                        }
+                        .card()
                     } else if !viewModel.statusMessage.isEmpty {
-                        Text(viewModel.statusMessage)
+                        Label(viewModel.statusMessage, systemImage: "checkmark.circle.fill")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                            .symbolRenderingMode(.multicolor)
                     }
 
                     if !viewModel.documents.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Your PDFs")
-                                .font(.headline)
-                            Text("Touch and hold a PDF to delete it.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text("Your PDFs")
+                                    .font(.title3.bold())
+                                Text("\(viewModel.documents.count)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Spacer()
+                                Text("Touch and hold to delete")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                                 ForEach(viewModel.documents) { document in
                                     NavigationLink(value: document) {
                                         DocumentCard(document: document)
                                     }
+                                    .buttonStyle(.plain)
                                     .contextMenu {
                                         Button("Delete PDF", systemImage: "trash", role: .destructive) {
                                             documentToDelete = document
                                         }
                                     }
                                 }
+                                AddPDFTile { showingPDFPicker = true }
+                                    .disabled(!viewModel.canImport)
                             }
                         }
                     } else if !viewModel.isIndexing {
-                        ContentUnavailableView(
-                            "No PDFs yet",
-                            systemImage: "doc.badge.plus",
-                            description: Text("Tap + to add one or more PDFs. They are read and stored only on this iPhone.")
-                        )
+                        EmptyLibraryView(canImport: viewModel.canImport) {
+                            showingPDFPicker = true
+                        }
                     }
 
                     if let message = viewModel.errorMessage ?? appState.startupError {
-                        Text(message)
+                        Label(message, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
                             .foregroundStyle(.red)
                             .textSelection(.enabled)
+                            .card()
                     }
                 }
                 .padding()
             }
+            .background(Color(.systemGroupedBackground))
             .navigationTitle("DocMate")
             .navigationDestination(for: DocumentSummary.self) { document in
                 if let assistant = viewModel.assistant {
@@ -74,6 +91,11 @@ struct HomeView: View {
                 }
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    ModelStatusChip(status: appState.modelStatus, isNetworkConnected: appState.isNetworkConnected) {
+                        showingReadiness = true
+                    }
+                }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button("Add PDF", systemImage: "plus") {
                         showingPDFPicker = true

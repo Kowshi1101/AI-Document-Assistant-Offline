@@ -16,19 +16,29 @@ struct DocumentDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(viewModel.document.filename)
-                        .font(.title3.weight(.semibold))
-                    Text("\(viewModel.document.pageCount) page\(viewModel.document.pageCount == 1 ? "" : "s") · searching only this PDF")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 14) {
+                    DocumentIconTile(name: viewModel.document.filename, size: 52)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(viewModel.document.title)
+                            .font(.title3.weight(.bold))
+                            .lineLimit(2)
+                        Text("\(viewModel.document.pagesLabel) · answers come only from this PDF")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
+                .padding(.horizontal, 4)
 
+                // Question box, mic and Ask button in one card.
+                VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .center, spacing: 12) {
                     // Grows to show a long spoken question in full.
                     TextField("Search or ask about this PDF", text: $viewModel.query, axis: .vertical)
                         .lineLimit(1...5)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .background(Color(.tertiarySystemFill), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                         .focused($typing)
                         .disabled(viewModel.isBusy)
                         .submitLabel(.search)
@@ -71,20 +81,34 @@ struct DocumentDetailView: View {
                     }
                 }
 
-                Button("Ask On-Device AI", systemImage: "bubble.left.and.text.bubble.right") {
+                Button {
                     typing = false
                     speech.stop()
                     speech.clearMessage()
                     Task { await viewModel.ask() }
+                } label: {
+                    Label("Ask On-Device AI", systemImage: "sparkles")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
                 }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .disabled(!viewModel.canSubmit)
+                }
+                .card()
 
                 // The answer comes first; the matching pages follow it.
                 if viewModel.isAsking {
-                    ProgressView(viewModel.progress ?? (appState.modelStatus.isAvailable
-                                 ? "Thinking on this iPhone…"
-                                 : "Finding the answer in this PDF…"))
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text(viewModel.progress ?? (appState.modelStatus.isAvailable
+                             ? "Thinking on this iPhone…"
+                             : "Finding the answer in this PDF…"))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .card()
                 }
 
                 if let response = viewModel.response {
@@ -92,33 +116,45 @@ struct DocumentDetailView: View {
                 }
 
                 if let errorMessage = viewModel.errorMessage {
-                    Text(errorMessage)
+                    Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote)
                         .foregroundStyle(.red)
                         .textSelection(.enabled)
+                        .card()
                 }
 
                 if viewModel.isSearching {
-                    ProgressView("Searching this PDF on your iPhone…")
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Searching this PDF on your iPhone…")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .card()
                 }
 
                 if !viewModel.results.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Results in this PDF")
+                        Label("Pages that match", systemImage: "text.magnifyingglass")
                             .font(.headline)
+                            .padding(.horizontal, 4)
                         ForEach(viewModel.results) { result in
                             SearchResultRow(result: result)
                         }
                     }
                 } else if viewModel.hasSearched && !viewModel.isSearching {
-                    Text("No pages in this PDF match that search.")
+                    Label("No pages in this PDF match that search.", systemImage: "magnifyingglass")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
                 }
             }
             .padding()
             .animation(.spring(duration: 0.4, bounce: 0.2), value: speech.isListening)
         }
-        .navigationTitle("PDF Assistant")
+        .background(Color(.systemGroupedBackground))
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("Ask")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -150,15 +186,16 @@ private struct SearchResultRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("PDF page \(result.pageNumber)")
-                .font(.caption.weight(.semibold))
+            Text("Page \(result.pageNumber)")
+                .font(.caption.weight(.bold))
                 .foregroundStyle(.tint)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
             Text(result.excerpt)
                 .font(.body)
                 .textSelection(.enabled)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .card(padding: 14, cornerRadius: 18)
     }
 }

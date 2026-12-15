@@ -63,9 +63,7 @@ struct AnswerCard: View {
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .card()
     }
 }
 
@@ -73,9 +71,19 @@ private struct CitationLine: View {
     let citation: Citation
 
     var body: some View {
-        Text("\u{201C}\(citation.quote)\u{201D} — \(citation.filename), PDF page \(citation.pageNumber)")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .textSelection(.enabled)
+        HStack(alignment: .top, spacing: 10) {
+            Text("p. \(citation.pageNumber)")
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(.tint)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
+            Text("\u{201C}\(citation.quote)\u{201D}")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(citation.filename), page \(citation.pageNumber): \(citation.quote)")
     }
 }
