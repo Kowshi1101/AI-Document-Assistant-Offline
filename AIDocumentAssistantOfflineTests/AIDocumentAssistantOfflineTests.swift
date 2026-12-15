@@ -1209,3 +1209,18 @@ struct TranscriptTests {
         #expect(transcript.add("Who is the villain of the story?") == "Who is the villain of the story?")
     }
 }
+
+struct AskFlowTests {
+    @Test func theBoxIsClearedAndTheAnswerKeepsTheQuestion() async throws {
+        let store = try await seededStore(temporaryDirectory())
+        let assistant = DocumentAssistant(store: store, modelStatus: { .unsupported("test") })
+        let document = try #require(try await store.listDocuments().first { $0.filename == "text.pdf" })
+        let viewModel = DocumentDetailViewModel(document: document, assistant: assistant)
+
+        viewModel.query = "What time does the shop open?"
+        await viewModel.ask()
+        #expect(viewModel.query.isEmpty)
+        #expect(viewModel.response?.historyItem.question == "What time does the shop open?")
+        #expect(viewModel.response?.answer.citations.isEmpty == false)
+    }
+}

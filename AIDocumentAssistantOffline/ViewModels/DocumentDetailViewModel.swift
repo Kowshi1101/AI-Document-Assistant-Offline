@@ -61,6 +61,9 @@ final class DocumentDetailViewModel {
                     if self?.isAsking == true { self?.progress = step }
                 }
             }
+            // The answer card now shows the question, so the box is cleared
+            // for the next one. On failure the question is kept to try again.
+            query = ""
             await loadHistory()
         } catch {
             errorMessage = "Could not answer: \(error.localizedDescription)"

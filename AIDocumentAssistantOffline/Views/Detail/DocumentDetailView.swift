@@ -6,6 +6,7 @@ struct DocumentDetailView: View {
     @State private var viewModel: DocumentDetailViewModel
     @State private var showingHistory = false
     @State private var speech = SpeechInput()
+    @FocusState private var typing: Bool
     @Environment(\.openURL) private var openURL
 
     init(viewModel: DocumentDetailViewModel) {
@@ -28,10 +29,12 @@ struct DocumentDetailView: View {
                     TextField("Search or ask about this PDF", text: $viewModel.query, axis: .vertical)
                         .lineLimit(1...5)
                         .textFieldStyle(.roundedBorder)
+                        .focused($typing)
                         .disabled(viewModel.isBusy)
                         .submitLabel(.search)
                         .onSubmit {
                             speech.stop()
+                            speech.clearMessage()
                             Task { await viewModel.search() }
                         }
                         .onChange(of: viewModel.query) { _, text in
@@ -43,6 +46,8 @@ struct DocumentDetailView: View {
                             Task { await viewModel.search() }
                         }
                     MicButton(isListening: speech.isListening, level: speech.level) {
+                        // Speaking and typing don't mix: put the keyboard away.
+                        typing = false
                         Task {
                             await speech.toggle(currentText: viewModel.query) { viewModel.query = $0 }
                         }
@@ -67,7 +72,9 @@ struct DocumentDetailView: View {
                 }
 
                 Button("Ask On-Device AI", systemImage: "bubble.left.and.text.bubble.right") {
+                    typing = false
                     speech.stop()
+                    speech.clearMessage()
                     Task { await viewModel.ask() }
                 }
                 .buttonStyle(.borderedProminent)
@@ -81,7 +88,7 @@ struct DocumentDetailView: View {
                 }
 
                 if let response = viewModel.response {
-                    AnswerCard(answer: response.answer, engine: response.engine, export: response.export, note: response.note)
+                    AnswerCard(question: response.historyItem.question, answer: response.answer, engine: response.engine, export: response.export, note: response.note)
                 }
 
                 if let errorMessage = viewModel.errorMessage {
@@ -128,6 +135,13 @@ struct DocumentDetailView: View {
             await viewModel.loadHistory()
         }
         .onDisappear { speech.stop() }
+        .onChange(of: typing) { _, isTyping in
+            // Tapping the box to type while listening stops the mic.
+            if isTyping {
+                speech.stop()
+                speech.clearMessage()
+            }
+        }
     }
 }
 

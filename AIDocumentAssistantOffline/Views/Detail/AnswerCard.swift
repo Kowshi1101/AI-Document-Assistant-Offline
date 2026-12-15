@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// The answer, its validated citations, and which engine produced it.
+/// The question that was asked, the answer, its validated citations as
+/// references, and which engine produced it.
 struct AnswerCard: View {
+    var question: String? = nil
     let answer: GroundedAnswer
     let engine: AnswerEngineKind
     var export: TableExport? = nil
@@ -12,7 +14,17 @@ struct AnswerCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Answer")
+            if let question, !question.isEmpty {
+                Label("You asked", systemImage: "person.wave.2")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(question)
+                    .font(.body.weight(.medium))
+                    .textSelection(.enabled)
+                Divider()
+                    .padding(.vertical, 4)
+            }
+            Label("Answer", systemImage: "sparkles")
                 .font(.headline)
             Text(answer.answer)
                 .textSelection(.enabled)
@@ -21,6 +33,12 @@ struct AnswerCard: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+            }
+            if !answer.citations.isEmpty {
+                Divider()
+                    .padding(.vertical, 4)
+                Label("References", systemImage: "book.pages")
+                    .font(.subheadline.weight(.semibold))
             }
             ForEach(answer.citations.prefix(visibleQuotes)) { citation in
                 CitationLine(citation: citation)

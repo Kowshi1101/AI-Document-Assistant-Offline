@@ -74,6 +74,12 @@ final class SpeechInput {
         }
     }
 
+    /// Hides an old "didn't catch that" note once the user moves on.
+    func clearMessage() {
+        message = nil
+        needsSettings = false
+    }
+
     func stop() {
         recording?.stop()
         recording = nil
