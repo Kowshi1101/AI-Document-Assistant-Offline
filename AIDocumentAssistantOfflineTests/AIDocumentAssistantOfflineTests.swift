@@ -1152,3 +1152,11 @@ struct StoryQuestionTests {
         #expect(FoundationModelTopicEngine.parseStoryText("Name: None Answer: No one.", passages: passages).name == "")
     }
 }
+
+struct SpeechInputTests {
+    @Test func spokenWordsFollowTypedWords() {
+        #expect(SpeechInput.joined("", " who is the hero ") == "who is the hero")
+        #expect(SpeechInput.joined("In chapter 2,", "who is the villain") == "In chapter 2, who is the villain")
+        #expect(SpeechInput.joined("moral of the story", "") == "moral of the story")
+    }
+}

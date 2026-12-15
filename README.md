@@ -125,7 +125,7 @@ This is a separate copy of `../AIDocumentAssistant`, made so both apps can live 
 | Answers | Mac FastAPI backend + Ollama `qwen2.5:1.5b` over the local network | Apple Foundation Models on the iPhone, extractive fallback |
 | Storage | SQLite on the Mac | SQLite inside the app on the iPhone |
 | Network | Needs the Mac on the same Wi-Fi | None, works in Airplane Mode |
-| Bundle ID | `kowshimani.AIDocumentAssistant` | `kowshimani.AIDocumentAssistantOffline` |
-| Home-screen name | AIDocumentAssistant | Doc AI Offline |
+| Bundle ID | `kowshimani.AIDocumentAssistant` | `kowshimani.DocAIOffline` |
+| Home-screen name | AIDocumentAssistant | DocMate |
 
 Because the bundle IDs differ, both apps can be installed on the same iPhone at once and keep separate data. The original FastAPI + Ollama backend stays in the original project's `Backend/` folder.

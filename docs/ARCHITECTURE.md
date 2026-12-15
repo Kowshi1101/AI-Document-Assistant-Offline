@@ -1,6 +1,6 @@
 # How AI Document Assistant Offline works
 
-Doc AI Offline (this `AIDocumentAssistantOffline` project) runs everything below on the iPhone. There is no server, and nothing is sent over the network. For an interactive version, open [how-it-works.html](how-it-works.html) in a browser.
+DocMate (this `AIDocumentAssistantOffline` project) runs everything below on the iPhone. There is no server, and nothing is sent over the network. For an interactive version, open [how-it-works.html](how-it-works.html) in a browser.
 
 ## Flow diagram
 
@@ -117,6 +117,6 @@ AIDocumentAssistantOffline/
 | --- | --- | --- |
 | Who answers | Mac FastAPI backend + Ollama | Apple Foundation Models on the iPhone, extractive fallback |
 | Needs | The Mac on the same Wi-Fi | Nothing, works in Airplane Mode |
-| Bundle ID / home-screen name | `kowshimani.AIDocumentAssistant` | `kowshimani.AIDocumentAssistantOffline` / Doc AI Offline |
+| Bundle ID / home-screen name | `kowshimani.AIDocumentAssistant` | `kowshimani.DocAIOffline` / DocMate |
 
 Both can be installed on the same iPhone; each keeps its own PDFs and history.

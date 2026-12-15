@@ -67,7 +67,7 @@ struct HomeView: View {
                 }
                 .padding()
             }
-            .navigationTitle("Document Assistant")
+            .navigationTitle("DocMate")
             .navigationDestination(for: DocumentSummary.self) { document in
                 if let assistant = viewModel.assistant {
                     DocumentDetailView(viewModel: DocumentDetailViewModel(document: document, assistant: assistant))

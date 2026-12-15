@@ -5,6 +5,8 @@ struct DocumentDetailView: View {
     @Environment(AppState.self) private var appState
     @State private var viewModel: DocumentDetailViewModel
     @State private var showingHistory = false
+    @State private var speech = SpeechInput()
+    @Environment(\.openURL) private var openURL
 
     init(viewModel: DocumentDetailViewModel) {
         _viewModel = State(initialValue: viewModel)
@@ -26,15 +28,47 @@ struct DocumentDetailView: View {
                         .textFieldStyle(.roundedBorder)
                         .disabled(viewModel.isBusy)
                         .submitLabel(.search)
-                        .onSubmit { Task { await viewModel.search() } }
+                        .onSubmit {
+                            speech.stop()
+                            Task { await viewModel.search() }
+                        }
+                    Button(speech.isListening ? "Stop listening" : "Speak your question",
+                           systemImage: speech.isListening ? "stop.circle.fill" : "mic.fill") {
+                        Task {
+                            await speech.toggle(currentText: viewModel.query) { viewModel.query = $0 }
+                        }
+                    }
+                    .labelStyle(.iconOnly)
+                    .font(.title3)
+                    .foregroundStyle(speech.isListening ? Color.red : Color.accentColor)
+                    .symbolEffect(.pulse, isActive: speech.isListening)
+                    .disabled(viewModel.isBusy)
                     Button("Search", systemImage: "magnifyingglass") {
+                        speech.stop()
                         Task { await viewModel.search() }
                     }
                     .labelStyle(.iconOnly)
                     .disabled(!viewModel.canSubmit)
                 }
 
+                if speech.isListening {
+                    Label("Listening… speak your question, then tap the red button.", systemImage: "waveform")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else if let message = speech.message {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        if speech.needsSettings, let settings = URL(string: UIApplication.openSettingsURLString) {
+                            Button("Open Settings") { openURL(settings) }
+                                .font(.footnote.weight(.semibold))
+                        }
+                    }
+                }
+
                 Button("Ask On-Device AI", systemImage: "bubble.left.and.text.bubble.right") {
+                    speech.stop()
                     Task { await viewModel.ask() }
                 }
                 .buttonStyle(.borderedProminent)
@@ -93,6 +127,7 @@ struct DocumentDetailView: View {
         .task {
             await viewModel.loadHistory()
         }
+        .onDisappear { speech.stop() }
     }
 }
 
