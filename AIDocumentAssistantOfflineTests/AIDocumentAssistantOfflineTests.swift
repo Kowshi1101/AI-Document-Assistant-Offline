@@ -122,6 +122,37 @@ struct GroundingTests {
         #expect(result == .doesNotSay)
     }
 
+    @Test func howLongDoesNotRequireTheWordLong() {
+        #expect(TextRules.subjectTerms("How long does light from the Sun take to reach Earth?") == ["light", "sun", "take", "reach", "earth"])
+        #expect(TextRules.subjectTerms("How many planets are rocky?") == ["planets", "rocky"])
+        // Only after "how": "long" is a real subject elsewhere.
+        #expect(TextRules.subjectTerms("Who lived a long life?").contains("long"))
+    }
+
+    @Test func extractiveAnswersFromTwoNeighbouringSentences() async throws {
+        let text = "The outer planets are large. Jupiter is the largest planet. Its Great Red Spot is a giant storm that has lasted for hundreds of years. Saturn has rings."
+        let match = PageMatch(pageID: 1, filename: "space.pdf", pageNumber: 3, excerpt: "", text: text)
+        let passages = [EvidencePassage(source: 1, match: match, prompt: text)]
+        let question = "What is the Great Red Spot on Jupiter?"
+        let draft = try await ExtractiveAnswerEngine().draft(question: question, passages: passages, isSummary: false)
+        let result = AnswerValidator.validate(draft, passages: passages, question: question, isSummary: false)
+        #expect(result != .doesNotSay)
+        #expect(result.answer.contains("Great Red Spot is a giant storm"))
+        #expect(result.citations.first?.pageNumber == 3)
+
+        // Terms spread over sentences that are not next to each other are not an answer.
+        let far = "Jupiter is the largest planet. Saturn has rings. Its Great Red Spot is a storm."
+        let farMatch = PageMatch(pageID: 2, filename: "space.pdf", pageNumber: 4, excerpt: "", text: far)
+        let farDraft = try await ExtractiveAnswerEngine().draft(question: question, passages: [EvidencePassage(source: 1, match: farMatch, prompt: far)], isSummary: false)
+        #expect(farDraft.citations.isEmpty)
+
+        // Neighbours that do not refer back are separate facts.
+        let unrelated = "The floor is gray. Oak trees grow outside."
+        let unrelatedMatch = PageMatch(pageID: 3, filename: "yard.pdf", pageNumber: 1, excerpt: "", text: unrelated)
+        let unrelatedDraft = try await ExtractiveAnswerEngine().draft(question: "Is the floor oak?", passages: [EvidencePassage(source: 1, match: unrelatedMatch, prompt: unrelated)], isSummary: false)
+        #expect(unrelatedDraft.citations.isEmpty)
+    }
+
     @Test func invented_quotes_are_rejected_and_near_quotes_are_recovered() {
         let text = "Installation takes about twenty minutes. Restart the device afterwards."
         #expect(AnswerValidator.verifiedQuote("Installation takes about an hour on most machines.", in: text) == nil)

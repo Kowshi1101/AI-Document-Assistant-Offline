@@ -1,7 +1,8 @@
 import Foundation
 
 /// Model-free fallback: answers with the stored sentences that contain every
-/// meaningful question term, and summarizes by quoting each page's opening.
+/// meaningful question term (one sentence, or two neighbouring ones), and
+/// summarizes by quoting each page's opening.
 nonisolated struct ExtractiveAnswerEngine: AnswerGenerating {
     let kind = AnswerEngineKind.extractive
 
@@ -13,21 +14,43 @@ nonisolated struct ExtractiveAnswerEngine: AnswerGenerating {
         let terms = TextRules.subjectTerms(question)
         guard !terms.isEmpty else { return DraftAnswer(answer: GroundedAnswer.notInDocument, citations: []) }
 
-        var picks: [(source: Int, sentence: String, score: Int)] = []
+        func coversAll(_ text: String) -> Bool {
+            let normalised = TextRules.normalise(text)
+            return terms.allSatisfy { normalised.contains($0) }
+        }
+
+        // One sentence with every term is best. Otherwise two neighbouring
+        // sentences, when the second refers back to the first: "Jupiter is the
+        // largest planet. Its Great Red Spot is a giant storm…" answers "What is
+        // the Great Red Spot on Jupiter?", but "The floor is gray. Oak trees
+        // grow outside." does not answer "Is the floor oak?".
+        var picks: [(source: Int, sentence: String)] = []
+        var pairs: [(source: Int, sentence: String)] = []
         for passage in passages {
-            for sentence in TextRules.sentences(passage.match.text) {
-                let normalised = TextRules.normalise(sentence)
-                let score = terms.filter { normalised.contains($0) }.count
-                if score == terms.count { picks.append((passage.source, sentence, score)) }
+            let sentences = TextRules.sentences(passage.match.text)
+            for (index, sentence) in sentences.enumerated() {
+                if coversAll(sentence) {
+                    picks.append((passage.source, sentence))
+                } else if index + 1 < sentences.count, !coversAll(sentences[index + 1]),
+                          let next = TextRules.tokens(sentences[index + 1]).first, Self.referringWords.contains(next) {
+                    let pair = sentence + " " + sentences[index + 1]
+                    if coversAll(pair) { pairs.append((passage.source, pair)) }
+                }
             }
         }
-        let best = picks.prefix(2)
+        let best = picks.isEmpty ? Array(pairs.prefix(1)) : Array(picks.prefix(2))
         guard !best.isEmpty else { return DraftAnswer(answer: GroundedAnswer.notInDocument, citations: []) }
         return DraftAnswer(
             answer: best.map(\.sentence).joined(separator: " "),
             citations: best.map { .init(source: $0.source, quote: $0.sentence) }
         )
     }
+
+    /// Words that start a sentence about the one before it.
+    static let referringWords: Set<String> = [
+        "it", "its", "he", "his", "him", "she", "her", "they", "their", "them",
+        "this", "these", "that", "those", "there",
+    ]
 
     /// Quotes each page's opening sentences, or for a topic summary ("summary
     /// of round 1") the sentences that mention the topic.

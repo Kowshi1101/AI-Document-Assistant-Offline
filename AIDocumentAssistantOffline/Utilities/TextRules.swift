@@ -23,10 +23,21 @@ nonisolated enum TextRules {
             .filter { !$0.isEmpty }
     }
 
+    /// Words that only finish "how …" ("How long does it take?"): the page
+    /// says "8 minutes", not "long", so they must not be required as evidence.
+    static let howWords: Set<String> = [
+        "long", "many", "much", "far", "old", "big", "large", "often", "soon", "tall", "high", "deep", "fast",
+    ]
+
     /// Meaningful question terms, de-duplicated, in order.
     static func subjectTerms(_ question: String) -> [String] {
         var seen = Set<String>()
-        return tokens(question).filter { !ignoredWords.contains($0) && seen.insert($0).inserted }
+        var previous = ""
+        return tokens(question).filter { word in
+            defer { previous = word }
+            if previous == "how" && howWords.contains(word) { return false }
+            return !ignoredWords.contains(word) && seen.insert(word).inserted
+        }
     }
 
     /// Terms for the visible search box: subject terms, or every word when the
