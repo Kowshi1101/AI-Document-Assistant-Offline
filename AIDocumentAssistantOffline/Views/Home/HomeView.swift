@@ -1,13 +1,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Home screen: AI status chip, PDF cards (or a tap-to-add card when empty), + (Add PDF) and History.
+/// Home screen: AI status chip, PDF cards (or a tap-to-add card when empty), + (Add PDF), device info and History.
 struct HomeView: View {
     @Environment(AppState.self) private var appState
     @State private var viewModel: HomeViewModel
     @State private var showingPDFPicker = false
     @State private var showingHistory = false
     @State private var showingReadiness = false
+    @State private var showingDeviceInfo = false
     @State private var documentToDelete: DocumentSummary?
 
     init(viewModel: HomeViewModel) {
@@ -101,6 +102,7 @@ struct HomeView: View {
                         showingPDFPicker = true
                     }
                     .disabled(!viewModel.canImport)
+                    DeviceInfoButton { showingDeviceInfo = true }
                     Button("History", systemImage: "clock.arrow.circlepath") {
                         Task {
                             await viewModel.loadHistory()
@@ -131,6 +133,10 @@ struct HomeView: View {
             }
         } message: { _ in
             Text("Its pages, search index and saved questions are removed from this iPhone. This can't be undone. The original file in Files is not touched.")
+        }
+        .sheet(isPresented: $showingDeviceInfo) {
+            DeviceSupportSheet(status: appState.modelStatus)
+                .presentationDetents([.large])
         }
         .sheet(isPresented: $showingReadiness) {
             OfflineReadinessView()
