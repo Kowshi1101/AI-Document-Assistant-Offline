@@ -14,10 +14,11 @@ struct DeviceSupportSheet: View {
                     thisDeviceCard
 
                     section(title: "Written AI answers", systemImage: "sparkles", tint: .green) {
-                        bullet("iPhone 15 Pro and iPhone 15 Pro Max")
+                        bullet("iPhone 18 Pro, iPhone 18 Pro Max and iPhone Duo")
+                        bullet("All iPhone 17 models, including iPhone 17e, and iPhone Air")
                         bullet("All iPhone 16 models, including iPhone 16e")
-                        bullet("iPhone Air")
-                        bullet("All iPhone 17 models")
+                        bullet("iPhone 15 Pro and iPhone 15 Pro Max")
+                        bullet("Any newer iPhone")
                         bullet("iPad with an M1 chip or newer, and iPad mini (A17 Pro)")
                     }
 
