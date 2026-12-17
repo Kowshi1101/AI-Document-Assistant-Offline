@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 /// Home screen: AI status chip, PDF cards (or a tap-to-add card when empty), + (Add PDF), device info and History.
 struct HomeView: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.scenePhase) private var scenePhase
     @State private var viewModel: HomeViewModel
     @State private var showingPDFPicker = false
     @State private var showingHistory = false
@@ -102,7 +103,7 @@ struct HomeView: View {
                         showingPDFPicker = true
                     }
                     .disabled(!viewModel.canImport)
-                    DeviceInfoButton { showingDeviceInfo = true }
+                    DeviceInfoButton(needsAttention: appState.modelStatus.isTurnedOff) { showingDeviceInfo = true }
                     Button("History", systemImage: "clock.arrow.circlepath") {
                         Task {
                             await viewModel.loadHistory()
@@ -145,6 +146,10 @@ struct HomeView: View {
         .task {
             await viewModel.load()
             await appState.refreshReadiness()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Pick up Apple Intelligence being switched on in Settings.
+            if phase == .active { Task { await appState.refreshReadiness() } }
         }
         .onChange(of: viewModel.isIndexing) { _, isIndexing in
             if !isIndexing { Task { await appState.refreshReadiness() } }

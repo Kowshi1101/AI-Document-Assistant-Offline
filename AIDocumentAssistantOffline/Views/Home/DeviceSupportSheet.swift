@@ -5,6 +5,7 @@ import SwiftUI
 struct DeviceSupportSheet: View {
     let status: OnDeviceModelStatus
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         NavigationStack {
@@ -62,7 +63,8 @@ struct DeviceSupportSheet: View {
     private var statusHeadline: String {
         switch status {
         case .available: return "AI answers are on"
-        case .notReady: return "AI answers are off on this device"
+        case .notReady where status.isTurnedOff: return "Apple Intelligence is switched off"
+        case .notReady: return "AI answers are not ready yet"
         case .unsupported: return "This device uses basic mode"
         }
     }
@@ -71,6 +73,8 @@ struct DeviceSupportSheet: View {
         switch status {
         case .available:
             return "This device writes answers with Apple Intelligence, fully offline."
+        case .notReady where status.isTurnedOff:
+            return "This device supports AI answers, but Apple Intelligence is off. Until you turn it on, DocMate quotes the PDF directly."
         case .notReady(let reason):
             return reason + " Until then, DocMate quotes the PDF directly."
         case .unsupported:
@@ -98,6 +102,9 @@ struct DeviceSupportSheet: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if status.isTurnedOff {
+                turnOnSteps
+            }
         }
         .card()
         .overlay {
@@ -105,6 +112,31 @@ struct DeviceSupportSheet: View {
                 .strokeBorder(statusColor.opacity(0.35), lineWidth: 1)
         }
         .accessibilityElement(children: .combine)
+    }
+
+    /// Apple has no public link straight to Apple Intelligence settings, so
+    /// this opens DocMate's page in Settings and says where to go from there.
+    private var turnOnSteps: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            step(1, "Tap Open Settings below")
+            step(2, "Go back to the main Settings list and tap Apple Intelligence & Siri")
+            step(3, "Turn on Apple Intelligence, then come back to DocMate")
+            Button {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url)
+                }
+            } label: {
+                Label("Open Settings", systemImage: "gear")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .padding(.top, 4)
+        }
+        .padding(.top, 4)
     }
 
     // MARK: Building blocks
@@ -145,8 +177,10 @@ struct DeviceSupportSheet: View {
 }
 
 /// The info button in the home toolbar. It glows until the person opens it
-/// once, so new users notice it without it nagging them forever.
+/// once, and again whenever Apple Intelligence is switched off.
 struct DeviceInfoButton: View {
+    /// True when the person should look, for example Apple Intelligence is off.
+    var needsAttention = false
     let action: () -> Void
     @AppStorage("hasOpenedDeviceInfo") private var hasOpened = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -157,19 +191,25 @@ struct DeviceInfoButton: View {
             hasOpened = true
             action()
         } label: {
-            Image(systemName: "info.circle")
-                .foregroundStyle(hasOpened ? Color.primary : Color.accentColor)
-                .shadow(color: hasOpened ? .clear : Color.accentColor.opacity(pulse ? 0.9 : 0.2),
+            Image(systemName: needsAttention ? "info.circle.fill" : "info.circle")
+                .foregroundStyle(glowing ? tint : Color.primary)
+                .shadow(color: glowing ? tint.opacity(pulse ? 0.9 : 0.2) : .clear,
                         radius: pulse ? 6 : 1)
-                .scaleEffect(hasOpened || reduceMotion ? 1 : (pulse ? 1.12 : 1))
+                .scaleEffect(!glowing || reduceMotion ? 1 : (pulse ? 1.12 : 1))
         }
         .accessibilityLabel("Which devices work")
         .accessibilityHint("Shows which iPhones and iPads give written AI answers.")
-        .onAppear {
-            guard !hasOpened, !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
+        .onAppear(perform: startPulse)
+        .onChange(of: needsAttention) { _, _ in startPulse() }
+    }
+
+    private var glowing: Bool { needsAttention || !hasOpened }
+    private var tint: Color { needsAttention ? .orange : .accentColor }
+
+    private func startPulse() {
+        guard glowing, !reduceMotion, !pulse else { return }
+        withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
+            pulse = true
         }
     }
 }

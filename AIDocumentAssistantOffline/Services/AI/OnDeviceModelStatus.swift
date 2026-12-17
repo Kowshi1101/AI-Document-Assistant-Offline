@@ -10,6 +10,12 @@ nonisolated enum OnDeviceModelStatus: Equatable, Sendable {
 
     var isAvailable: Bool { self == .available }
 
+    /// The reason shown when this device supports Apple Intelligence but it is switched off.
+    static let turnedOffReason = "Turn on Apple Intelligence in Settings › Apple Intelligence & Siri."
+
+    /// True when the person only has to switch Apple Intelligence on in Settings.
+    var isTurnedOff: Bool { self == .notReady(Self.turnedOffReason) }
+
     var title: String {
         switch self {
         case .available: return "Apple on-device model ready"
@@ -28,11 +34,15 @@ nonisolated enum OnDeviceModelStatus: Equatable, Sendable {
     }
 
     static func current() -> OnDeviceModelStatus {
+        #if DEBUG
+        // Launch with -DocMateAITurnedOff YES to preview the "switched off" screens.
+        if UserDefaults.standard.bool(forKey: "DocMateAITurnedOff") { return .notReady(turnedOffReason) }
+        #endif
         switch SystemLanguageModel.default.availability {
         case .available:
             return .available
         case .unavailable(.appleIntelligenceNotEnabled):
-            return .notReady("Turn on Apple Intelligence in Settings › Apple Intelligence & Siri.")
+            return .notReady(turnedOffReason)
         case .unavailable(.modelNotReady):
             return .notReady("Apple Intelligence is still downloading its model. Keep the iPhone on Wi-Fi and power, then check again.")
         case .unavailable(.deviceNotEligible):
