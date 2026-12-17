@@ -34,10 +34,6 @@ nonisolated enum OnDeviceModelStatus: Equatable, Sendable {
     }
 
     static func current() -> OnDeviceModelStatus {
-        #if DEBUG
-        // Launch with -DocMateAITurnedOff YES to preview the "switched off" screens.
-        if UserDefaults.standard.bool(forKey: "DocMateAITurnedOff") { return .notReady(turnedOffReason) }
-        #endif
         switch SystemLanguageModel.default.availability {
         case .available:
             return .available
